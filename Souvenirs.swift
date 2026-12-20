@@ -742,7 +742,7 @@ struct SouvenirsApp: App {
     @StateObject private var m = Modele()
 
     var body: some Scene {
-        WindowGroup("Souvenirs du jour") {
+        WindowGroup("Ce jour-là") {
             Racine(m: m)
                 .frame(minWidth: 820, minHeight: 720)
                 .onAppear {

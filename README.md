@@ -1,12 +1,12 @@
-# Souvenirs du jour (Mac)
+# Ce jour-là (Mac)
 
 Trie les photos prises le même jour du calendrier les années précédentes.
 Swipe ← supprimer / → garder (ou flèches du clavier, Z = retour), récapitulatif modifiable,
 puis « Valider la sélection » : les photos partent dans « Supprimés récemment » (macOS demande une confirmation).
 
-- Construire : `./build.sh` puis `open Souvenirs.app`
-- Tester sans rien supprimer : `open -n Souvenirs.app --args --simulation`
-- Lister seulement : `open -W -n --stdout "$PWD/liste.txt" Souvenirs.app --args --liste`
+- Construire : `./build.sh` puis `open Ce jour-là.app`
+- Tester sans rien supprimer : `open -n Ce jour-là.app --args --simulation`
+- Lister seulement : `open -W -n --stdout "$PWD/liste.txt" Ce jour-là.app --args --liste`
 - Autre jour : `--date MM-JJ`
 
 - Lancement à la connexion : `./demarrage.sh on` / `off` (se tait si le tri du jour est déjà fait ;

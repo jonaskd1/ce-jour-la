@@ -3,7 +3,7 @@
 #   ./demarrage.sh on   → s'ouvre à chaque connexion (se tait si le tri du jour est fait)
 #   ./demarrage.sh off  → retire le lancement automatique
 set -e
-APP="$(cd "$(dirname "$0")" && pwd)/Souvenirs.app"
+APP="$(cd "$(dirname "$0")" && pwd)/Ce jour-là.app"
 PLIST="$HOME/Library/LaunchAgents/fr.jonas.souvenirs.plist"
 ID="gui/$(id -u)"
 case "$1" in

@@ -3,8 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key><string>fr.jonas.souvenirs</string>
-	<key>CFBundleName</key><string>Souvenirs</string>
-	<key>CFBundleDisplayName</key><string>Souvenirs du jour</string>
+	<key>CFBundleName</key><string>Ce jour-là</string>
+	<key>CFBundleDisplayName</key><string>Ce jour-là</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleExecutable</key><string>Souvenirs</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleVersion</key><string>1</string>
@@ -12,7 +13,7 @@
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSPhotoLibraryUsageDescription</key><string>Souvenirs du jour lit tes photos prises le même jour les années précédentes.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key><string>Souvenirs du jour envoie les photos choisies dans Supprimés récemment.</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>Ce jour-là lit tes photos prises le même jour les années précédentes.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>Ce jour-là envoie les photos choisies dans Supprimés récemment.</string>
 </dict>
 </plist>
