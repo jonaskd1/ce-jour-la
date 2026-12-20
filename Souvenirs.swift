@@ -47,6 +47,17 @@ final class Modele: ObservableObject {
         }
         mois = m
         jour = j
+        // Lancé à l'ouverture de session : si le tri du jour est déjà fait, on se tait.
+        if CommandLine.arguments.contains("--connexion") && dejaFait { exit(0) }
+    }
+
+    static var cleDuJour: String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date())
+    }
+    var dejaFait: Bool { UserDefaults.standard.string(forKey: "dernierTri") == Self.cleDuJour }
+    func marquerFait() {
+        if !simulation { UserDefaults.standard.set(Self.cleDuJour, forKey: "dernierTri") }
     }
 
     func demarrer() {
@@ -91,7 +102,13 @@ final class Modele: ObservableObject {
             }
             exit(0)
         }
-        phase = trouves.isEmpty ? .vide : .tri
+        if trouves.isEmpty {
+            marquerFait()
+            if args.contains("--connexion") { exit(0) }
+            phase = .vide
+        } else {
+            phase = .tri
+        }
     }
 
     func noter(_ c: Choix) {
@@ -115,7 +132,12 @@ final class Modele: ObservableObject {
 
     func valider() {
         let cibles = souvenirs.filter { etat($0) == .supprimer }.map { $0.asset }
-        guard !cibles.isEmpty else { return }
+        if cibles.isEmpty {
+            marquerFait()
+            message = "Rien à supprimer. Le tri d'aujourd'hui est terminé."
+            phase = .termine
+            return
+        }
         if simulation {
             message = "SIMULATION : \(cibles.count) photo(s) auraient été envoyées dans Supprimés récemment. Rien n'a été supprimé."
             phase = .termine
@@ -126,6 +148,7 @@ final class Modele: ObservableObject {
         }) { ok, erreur in
             Task { @MainActor in
                 if ok {
+                    self.marquerFait()
                     self.message = "\(cibles.count) photo(s) envoyées dans « Supprimés récemment » (récupérables 30 jours)."
                 } else {
                     self.message = "Rien n'a été supprimé" + (erreur.map { " : \($0.localizedDescription)" } ?? " (tu as refusé ou annulé).")
@@ -191,6 +214,8 @@ final class Lecteur: ObservableObject {
     @Published var enLecture = false
     @Published var temps = 0.0
     @Published var duree = 0.0
+    @Published var volume = 1.0
+    @Published var muet = false
     private var observateur: Any?
     private var fin: NSObjectProtocol?
 
@@ -203,6 +228,8 @@ final class Lecteur: ObservableObject {
             Task { @MainActor in
                 guard let item = item else { return }
                 let p = AVPlayer(playerItem: item)
+                p.volume = Float(self.volume)
+                p.isMuted = self.muet
                 self.player = p
                 self.observateur = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { t in
                     Task { @MainActor in self.temps = t.seconds }
@@ -221,6 +248,11 @@ final class Lecteur: ObservableObject {
         guard let p = player else { return }
         if enLecture { p.pause() } else { p.play() }
         enLecture.toggle()
+    }
+
+    func regler() {
+        player?.volume = Float(volume)
+        player?.isMuted = muet
     }
 
     func aller(_ secondes: Double) {
@@ -283,8 +315,11 @@ struct ColonneView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(annees, id: \.0) { annee, liste in
-                        Text(String(annee)).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 6)
+                        Text(String(annee))
+                            .font(.system(size: 26, weight: .heavy))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 14)
+                            .padding(.bottom, 2)
                         ForEach(liste, id: \.1.id) { i, s in
                             miniature(i, s).id(s.id)
                         }
@@ -342,6 +377,33 @@ struct TriView: View {
     @State private var decalage: CGSize = .zero
     @StateObject private var lecteur = Lecteur()
     @FocusState private var focus: Bool
+    @State private var moniteur: Any?
+    @State private var defile: CGFloat = 0
+
+    // Trackpad : balayage horizontal à deux doigts, comme un swipe.
+    func demarrerMoniteur() {
+        guard moniteur == nil else { return }
+        moniteur = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+            guard m.phase == .tri,
+                  defile != 0 || abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) * 1.2 else { return e }
+            if e.phase == .began || e.phase == .changed {
+                defile += e.scrollingDeltaX
+                decalage = CGSize(width: defile, height: 0)
+            } else if e.phase == .ended || e.phase == .cancelled {
+                let d = defile
+                defile = 0
+                if d > 140 { decider(.garder) }
+                else if d < -140 { decider(.supprimer) }
+                else { withAnimation(.spring) { decalage = .zero } }
+            }
+            return nil
+        }
+    }
+
+    func arreterMoniteur() {
+        if let mo = moniteur { NSEvent.removeMonitor(mo) }
+        moniteur = nil
+    }
 
     func fr(_ d: Date) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR")
@@ -374,9 +436,9 @@ struct TriView: View {
         .focusable()
         .focused($focus)
         .focusEffectDisabled()
-        .onAppear { focus = true; recharger() }
+        .onAppear { focus = true; recharger(); demarrerMoniteur() }
         .onChange(of: m.index) { _, _ in recharger() }
-        .onDisappear { lecteur.arreter() }
+        .onDisappear { lecteur.arreter(); arreterMoniteur() }
         .onKeyPress(.leftArrow) { decider(.supprimer); return .handled }
         .onKeyPress(.rightArrow) { decider(.garder); return .handled }
         .onKeyPress("z") { m.retour(); return .handled }
@@ -448,6 +510,18 @@ struct TriView: View {
                    in: 0...max(lecteur.duree, 0.1))
             Text("\(minutes(lecteur.temps)) / \(minutes(lecteur.duree))")
                 .font(.callout).monospacedDigit()
+            Button {
+                lecteur.muet.toggle(); lecteur.regler()
+            } label: {
+                Image(systemName: (lecteur.muet || lecteur.volume == 0) ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.bordered).buttonBorderShape(.circle)
+            .help("Couper / remettre le son")
+            Slider(value: Binding(get: { lecteur.muet ? 0 : lecteur.volume },
+                                  set: { lecteur.volume = $0; lecteur.muet = false; lecteur.regler() }),
+                   in: 0...1)
+                .frame(width: 90)
         }
         .padding(.horizontal, 8)
     }
@@ -501,7 +575,7 @@ struct RecapView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16, pinnedViews: []) {
                     ForEach(parAnnee, id: \.0) { annee, liste in
-                        Text(String(annee)).font(.title2.bold()).padding(.horizontal)
+                        Text(String(annee)).font(.system(size: 30, weight: .heavy)).padding(.horizontal).padding(.top, 8)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                             ForEach(liste) { s in cellule(s) }
                         }.padding(.horizontal)
@@ -522,7 +596,6 @@ struct RecapView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .controlSize(.large)
-                .disabled(m.nbASupprimer == 0)
             }
             .padding()
         }
@@ -575,8 +648,13 @@ struct Racine: View {
     }
 }
 
+final class Delegue: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+}
+
 @main
 struct SouvenirsApp: App {
+    @NSApplicationDelegateAdaptor(Delegue.self) private var delegue
     @StateObject private var m = Modele()
 
     var body: some Scene {

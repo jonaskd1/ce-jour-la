@@ -8,3 +8,7 @@ puis « Valider la sélection » : les photos partent dans « Supprimés récemm
 - Tester sans rien supprimer : `open -n Souvenirs.app --args --simulation`
 - Lister seulement : `open -W -n --stdout "$PWD/liste.txt" Souvenirs.app --args --liste`
 - Autre jour : `--date MM-JJ`
+
+- Lancement à la connexion : `./demarrage.sh on` / `off` (se tait si le tri du jour est déjà fait ;
+  « fait » = suppression validée, ou rien à supprimer, ou aucune photo ce jour-là)
+- Trackpad : balayage horizontal à deux doigts = swipe
