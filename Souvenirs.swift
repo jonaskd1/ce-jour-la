@@ -754,7 +754,8 @@ struct BilanView: View {
     }
 
     func taille(_ o: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(o), countStyle: .file)
+        if o == 0 { return "volume non enregistré" }
+        return ByteCountFormatter.string(fromByteCount: Int64(o), countStyle: .file)
     }
 
     var body: some View {
