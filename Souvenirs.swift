@@ -65,13 +65,13 @@ final class Modele: ObservableObject {
     static func iconeDuJour(jour: Int, mois: Int) -> NSImage {
         let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR"); f.dateFormat = "MMM"
         var c = DateComponents(); c.year = 2024; c.month = mois; c.day = 1
-        let moisCourt = (Calendar.current.date(from: c).map { f.string(from: $0) } ?? "").uppercased()
+        let moisCourt = String((Calendar.current.date(from: c).map { f.string(from: $0) } ?? "").uppercased().replacingOccurrences(of: ".", with: "").prefix(3))
         f.dateFormat = "MMMM"
         let moisLong = (Calendar.current.date(from: c).map { f.string(from: $0) } ?? "").uppercased()
         var cj = DateComponents(); cj.year = Calendar.current.component(.year, from: Date()); cj.month = mois; cj.day = jour
         f.dateFormat = "EEEE"
         let jourSemaine = Calendar.current.date(from: cj).map { f.string(from: $0) } ?? ""
-        _ = moisCourt
+        _ = moisLong; _ = jourSemaine
         return NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { _ in
             let ctx = NSGraphicsContext.current!.cgContext
             func col(_ hex: UInt32) -> NSColor {
@@ -88,39 +88,38 @@ final class Modele: ObservableObject {
             NSGradient(colors: [col(0x24175a), col(0x7b2d8e), col(0xf0645a), col(0xffb457)],
                        atLocations: [0, 0.38, 0.72, 1], colorSpace: .deviceRGB)!
                 .draw(in: NSRect(x: 100, y: 100, width: 824, height: 824), angle: 62)
-            func polaroid(_ cx: CGFloat, _ cy: CGFloat, _ angle: CGFloat, _ haut: UInt32, _ bas: UInt32, scene: Bool) {
+            func polaroid(_ cx: CGFloat, _ cy: CGFloat, _ angle: CGFloat, _ haut: UInt32, _ bas: UInt32, scene: Bool,
+                          w: CGFloat = 380, h: CGFloat = 460) {
+                let k = w / 380
                 ctx.saveGState()
                 ctx.translateBy(x: cx, y: cy)
                 ctx.rotate(by: angle * .pi / 180)
-                let w: CGFloat = 380, h: CGFloat = 460
                 let cadre = NSBezierPath(roundedRect: NSRect(x: -w / 2, y: -h / 2, width: w, height: h), xRadius: 20, yRadius: 20)
                 ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 28, color: NSColor.black.withAlphaComponent(0.38).cgColor)
                 col(0xfffaf2).setFill(); cadre.fill()
                 ctx.setShadow(offset: .zero, blur: 0, color: nil)
-                let zone = NSRect(x: -w / 2 + 26, y: -h / 2 + 96, width: w - 52, height: h - 96 - 26)
+                let zone = NSRect(x: -w / 2 + 26 * k, y: -h / 2 + 96 * k, width: w - 52 * k, height: h - 122 * k)
                 ctx.saveGState()
                 NSBezierPath(roundedRect: zone, xRadius: 10, yRadius: 10).addClip()
                 NSGradient(colors: [col(bas), col(haut)])!.draw(in: zone, angle: 90)
                 if scene {
                     col(0xfff3b0).setFill()
-                    NSBezierPath(ovalIn: NSRect(x: zone.midX - 10, y: zone.midY + 20, width: 92, height: 92)).fill()
+                    NSBezierPath(ovalIn: NSRect(x: zone.midX - 40 * k, y: zone.midY + 50 * k, width: 100 * k, height: 100 * k)).fill()
                     let m1 = NSBezierPath()
                     m1.move(to: NSPoint(x: zone.minX - 10, y: zone.minY))
-                    m1.line(to: NSPoint(x: zone.minX + 110, y: zone.minY + 150))
-                    m1.line(to: NSPoint(x: zone.minX + 210, y: zone.minY)); m1.close()
+                    m1.line(to: NSPoint(x: zone.minX + 130 * k, y: zone.minY + 190 * k))
+                    m1.line(to: NSPoint(x: zone.minX + 260 * k, y: zone.minY)); m1.close()
                     col(0x3b2a6b).setFill(); m1.fill()
                     let m2 = NSBezierPath()
-                    m2.move(to: NSPoint(x: zone.minX + 120, y: zone.minY))
-                    m2.line(to: NSPoint(x: zone.minX + 230, y: zone.minY + 110))
+                    m2.move(to: NSPoint(x: zone.minX + 150 * k, y: zone.minY))
+                    m2.line(to: NSPoint(x: zone.minX + 290 * k, y: zone.minY + 140 * k))
                     m2.line(to: NSPoint(x: zone.maxX + 10, y: zone.minY)); m2.close()
                     col(0x562f7c).setFill(); m2.fill()
                 }
                 ctx.restoreGState()
                 ctx.restoreGState()
             }
-            polaroid(330, 610, -16, 0x8fd3d8, 0x4aa0b8, scene: false)
-            polaroid(560, 645, 11, 0xffd29a, 0xf49a6b, scene: false)
-            polaroid(440, 560, -4, 0xffc08a, 0x7aa6e0, scene: true)
+            polaroid(410, 545, -6, 0xffc08a, 0x7aa6e0, scene: true, w: 540, h: 650)
             // feuille de calendrier, devant, avec le jour en grand
             func texte(_ t: String, _ taille: CGFloat, _ couleur: NSColor, _ cx: CGFloat, _ cy: CGFloat, _ poids: NSFont.Weight = .heavy) {
                 let at: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: taille, weight: poids), .foregroundColor: couleur]
@@ -128,25 +127,24 @@ final class Modele: ObservableObject {
                 (t as NSString).draw(at: NSPoint(x: cx - sz.width / 2, y: cy - sz.height / 2), withAttributes: at)
             }
             ctx.saveGState()
-            ctx.translateBy(x: 625, y: 385)
-            ctx.rotate(by: 4 * .pi / 180)
-            let cw: CGFloat = 470, ch: CGFloat = 500
+            ctx.translateBy(x: 668, y: 340)
+            ctx.rotate(by: 5 * .pi / 180)
+            let cw: CGFloat = 400, ch: CGFloat = 440
             let carte = NSBezierPath(roundedRect: NSRect(x: -cw / 2, y: -ch / 2, width: cw, height: ch), xRadius: 40, yRadius: 40)
             ctx.setShadow(offset: CGSize(width: 0, height: -16), blur: 32, color: NSColor.black.withAlphaComponent(0.45).cgColor)
             col(0xfffaf2).setFill(); carte.fill()
             ctx.setShadow(offset: .zero, blur: 0, color: nil)
             ctx.saveGState()
             carte.addClip()
-            let bandeau = NSRect(x: -cw / 2, y: ch / 2 - 130, width: cw, height: 130)
+            let bandeau = NSRect(x: -cw / 2, y: ch / 2 - 140, width: cw, height: 140)
             NSGradient(colors: [col(0xf0584a), col(0xd63a3a)])!.draw(in: bandeau, angle: -90)
             ctx.restoreGState()
             col(0xfffaf2).setFill()
-            for dx in [-110.0, 110.0] {
+            for dx in [-95.0, 95.0] {
                 NSBezierPath(ovalIn: NSRect(x: CGFloat(dx) - 16, y: ch / 2 - 36, width: 32, height: 32)).fill()
             }
-            texte(moisLong, 62, .white, 0, ch / 2 - 74)
-            texte(String(jour), 270, col(0x3b1f6b), 0, -20)
-            texte(jourSemaine, 50, col(0x8a7aa8), 0, -ch / 2 + 52, .semibold)
+            texte(moisCourt, 112, .white, 0, ch / 2 - 82)
+            texte(String(jour), 270, col(0x3b1f6b), 0, -ch / 2 + 148)
             ctx.restoreGState()
             ctx.restoreGState()
             return true
