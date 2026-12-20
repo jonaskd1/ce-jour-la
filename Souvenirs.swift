@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import AVKit
 
 // Souvenirs du jour (Mac) : photos prises le même jour du calendrier les années
 // précédentes. On trie par swipe, on relit un récapitulatif, puis on valide :
@@ -182,11 +183,164 @@ struct Vignette: View {
     }
 }
 
+// MARK: - Lecteur vidéo
+
+@MainActor
+final class Lecteur: ObservableObject {
+    @Published var player: AVPlayer?
+    @Published var enLecture = false
+    @Published var temps = 0.0
+    @Published var duree = 0.0
+    private var observateur: Any?
+    private var fin: NSObjectProtocol?
+
+    func charger(_ asset: PHAsset) {
+        arreter()
+        duree = asset.duration
+        let o = PHVideoRequestOptions()
+        o.isNetworkAccessAllowed = true
+        PHImageManager.default().requestPlayerItem(forVideo: asset, options: o) { item, _ in
+            Task { @MainActor in
+                guard let item = item else { return }
+                let p = AVPlayer(playerItem: item)
+                self.player = p
+                self.observateur = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { t in
+                    Task { @MainActor in self.temps = t.seconds }
+                }
+                self.fin = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in
+                    Task { @MainActor in
+                        p.seek(to: .zero)
+                        self.enLecture = false
+                    }
+                }
+            }
+        }
+    }
+
+    func basculer() {
+        guard let p = player else { return }
+        if enLecture { p.pause() } else { p.play() }
+        enLecture.toggle()
+    }
+
+    func aller(_ secondes: Double) {
+        player?.seek(to: CMTime(seconds: secondes, preferredTimescale: 600))
+        temps = secondes
+    }
+
+    func arreter() {
+        player?.pause()
+        if let o = observateur { player?.removeTimeObserver(o) }
+        if let f = fin { NotificationCenter.default.removeObserver(f) }
+        observateur = nil; fin = nil
+        player = nil
+        enLecture = false
+        temps = 0
+        duree = 0
+    }
+}
+
+struct VueLecteur: NSViewRepresentable {
+    let player: AVPlayer
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.controlsStyle = .none
+        v.player = player
+        return v
+    }
+    func updateNSView(_ v: AVPlayerView, context: Context) { v.player = player }
+}
+
+func minutes(_ s: Double) -> String {
+    let t = Int(max(s, 0).rounded())
+    return String(format: "%d:%02d", t / 60, t % 60)
+}
+
+// MARK: - Colonne de miniatures
+
+struct ColonneView: View {
+    @ObservedObject var m: Modele
+    let courant: Int?     // index surligné (nil dans le récapitulatif)
+    let aller: (Int) -> Void
+
+    var annees: [(Int, [(Int, Souvenir)])] {
+        let cal = Calendar.current
+        let tous = Array(m.souvenirs.enumerated()).map { ($0.offset, $0.element) }
+        let g = Dictionary(grouping: tous) { cal.component(.year, from: $0.1.date) }
+        return g.keys.sorted(by: >).map { ($0, g[$0]!) }
+    }
+
+    // Repère « peut-être un doublon » : une autre photo à moins de 2 minutes.
+    func voisine(_ i: Int) -> Bool {
+        let d = m.souvenirs[i].date
+        if i > 0, abs(d.timeIntervalSince(m.souvenirs[i - 1].date)) < 120 { return true }
+        if i + 1 < m.souvenirs.count, abs(d.timeIntervalSince(m.souvenirs[i + 1].date)) < 120 { return true }
+        return false
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(annees, id: \.0) { annee, liste in
+                        Text(String(annee)).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 6)
+                        ForEach(liste, id: \.1.id) { i, s in
+                            miniature(i, s).id(s.id)
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .onChange(of: courant) { _, nouveau in
+                if let n = nouveau, n < m.souvenirs.count {
+                    withAnimation { proxy.scrollTo(m.souvenirs[n].id, anchor: .center) }
+                }
+            }
+        }
+        .frame(width: 150)
+        .background(Color.black.opacity(0.15))
+    }
+
+    func miniature(_ i: Int, _ s: Souvenir) -> some View {
+        let c = m.choix[s.id]
+        let actuel = (i == courant)
+        let couleur: Color = c == .supprimer ? .red : (c == .garder ? .green : .gray.opacity(0.4))
+        return Vignette(asset: s.asset, taille: CGSize(width: 120, height: 120), remplir: true)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .opacity(c == .supprimer ? 0.55 : 1)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(actuel ? Color.white : couleur, lineWidth: actuel ? 4 : 3))
+            .overlay(alignment: .bottomLeading) {
+                if s.asset.mediaType == .video {
+                    Label(minutes(s.asset.duration), systemImage: "play.fill")
+                        .font(.caption2.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if voisine(i) {
+                    Text("≈").font(.caption.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 5).background(.orange, in: Capsule()).padding(5)
+                        .help("Une autre photo a été prise juste à côté : doublon possible")
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { aller(i) }
+            .contextMenu {
+                Button("Supprimer") { m.choix[s.id] = .supprimer }
+                Button("Garder") { m.choix[s.id] = .garder }
+            }
+    }
+}
+
 // MARK: - Tri par swipe
 
 struct TriView: View {
     @ObservedObject var m: Modele
     @State private var decalage: CGSize = .zero
+    @StateObject private var lecteur = Lecteur()
     @FocusState private var focus: Bool
 
     func fr(_ d: Date) -> String {
@@ -200,70 +354,117 @@ struct TriView: View {
         m.noter(c)
     }
 
+    func recharger() {
+        lecteur.arreter()
+        if m.index < m.souvenirs.count, m.souvenirs[m.index].asset.mediaType == .video {
+            lecteur.charger(m.souvenirs[m.index].asset)
+        }
+    }
+
+    var estVideo: Bool {
+        m.index < m.souvenirs.count && m.souvenirs[m.index].asset.mediaType == .video
+    }
+
     var body: some View {
+        HStack(spacing: 0) {
+            ColonneView(m: m, courant: m.index) { i in m.index = i }
+            Divider()
+            principal
+        }
+        .focusable()
+        .focused($focus)
+        .focusEffectDisabled()
+        .onAppear { focus = true; recharger() }
+        .onChange(of: m.index) { _, _ in recharger() }
+        .onDisappear { lecteur.arreter() }
+        .onKeyPress(.leftArrow) { decider(.supprimer); return .handled }
+        .onKeyPress(.rightArrow) { decider(.garder); return .handled }
+        .onKeyPress("z") { m.retour(); return .handled }
+        .onKeyPress(.space) { if estVideo { lecteur.basculer() }; return .handled }
+    }
+
+    var principal: some View {
         VStack(spacing: 12) {
             HStack {
                 Text("\(min(m.index + 1, m.souvenirs.count)) / \(m.souvenirs.count)")
                     .font(.headline).monospacedDigit()
                 Spacer()
-                Button("Aller au récapitulatif") { m.phase = .recap }
+                Button("Récapitulatif") { m.phase = .recap }
             }
             if m.index < m.souvenirs.count {
                 let s = m.souvenirs[m.index]
                 GeometryReader { g in
                     ZStack {
-                        Vignette(asset: s.asset, taille: CGSize(width: g.size.width, height: g.size.height))
-                            .id(s.id)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                            .overlay(alignment: .topLeading) {
-                                if decalage.width < -40 { etiquette("SUPPRIMER", .red) }
+                        ZStack {
+                            Vignette(asset: s.asset, taille: g.size).id(s.id)
+                            if estVideo, let p = lecteur.player {
+                                VueLecteur(player: p).allowsHitTesting(false)
                             }
-                            .overlay(alignment: .topTrailing) {
-                                if decalage.width > 40 { etiquette("GARDER", .green) }
-                            }
-                            .offset(x: decalage.width, y: decalage.height * 0.2)
-                            .rotationEffect(.degrees(Double(decalage.width) / 25))
-                            .gesture(
-                                DragGesture()
-                                    .onChanged { decalage = $0.translation }
-                                    .onEnded { v in
-                                        if v.translation.width > 140 { decider(.garder) }
-                                        else if v.translation.width < -140 { decider(.supprimer) }
-                                        else { withAnimation(.spring) { decalage = .zero } }
-                                    }
-                            )
+                        }
+                        .frame(width: g.size.width, height: g.size.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .overlay(alignment: .topLeading) {
+                            if decalage.width < -40 { etiquette("NON", .red) }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if decalage.width > 40 { etiquette("OK", .green) }
+                        }
+                        .offset(x: decalage.width, y: decalage.height * 0.2)
+                        .rotationEffect(.degrees(Double(decalage.width) / 25))
+                        .gesture(
+                            DragGesture()
+                                .onChanged { decalage = $0.translation }
+                                .onEnded { v in
+                                    if v.translation.width > 140 { decider(.garder) }
+                                    else if v.translation.width < -140 { decider(.supprimer) }
+                                    else { withAnimation(.spring) { decalage = .zero } }
+                                }
+                        )
                     }
                     .frame(width: g.size.width, height: g.size.height)
                 }
+                if estVideo { controlesVideo }
                 Text(fr(s.date)).font(.title3)
-                HStack(spacing: 24) {
-                    Button { decider(.supprimer) } label: {
-                        Label("Supprimer  ←", systemImage: "trash").frame(width: 150)
-                    }.tint(.red)
-                    Button { m.retour() } label: {
-                        Label("Retour  Z", systemImage: "arrow.uturn.backward")
-                    }.disabled(m.index == 0)
-                    Button { decider(.garder) } label: {
-                        Label("Garder  →", systemImage: "checkmark").frame(width: 150)
-                    }.tint(.green)
+                HStack(spacing: 28) {
+                    rond("xmark", .red, "Supprimer (←)") { decider(.supprimer) }
+                    rond("arrow.uturn.backward", .gray, "Revenir à la photo précédente (Z)") { m.retour() }
+                        .disabled(m.index == 0)
+                    rond("checkmark", .green, "Garder (→)") { decider(.garder) }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
             }
         }
         .padding()
-        .focusable()
-        .focused($focus)
-        .focusEffectDisabled()
-        .onAppear { focus = true }
-        .onKeyPress(.leftArrow) { decider(.supprimer); return .handled }
-        .onKeyPress(.rightArrow) { decider(.garder); return .handled }
-        .onKeyPress("z") { m.retour(); return .handled }
+    }
+
+    var controlesVideo: some View {
+        HStack(spacing: 12) {
+            Button { lecteur.basculer() } label: {
+                Image(systemName: lecteur.enLecture ? "pause.fill" : "play.fill").frame(width: 22, height: 22)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(.blue)
+            .help("Lecture / pause (espace)")
+            Slider(value: Binding(get: { min(lecteur.temps, max(lecteur.duree, 0.1)) },
+                                  set: { lecteur.aller($0) }),
+                   in: 0...max(lecteur.duree, 0.1))
+            Text("\(minutes(lecteur.temps)) / \(minutes(lecteur.duree))")
+                .font(.callout).monospacedDigit()
+        }
+        .padding(.horizontal, 8)
+    }
+
+    func rond(_ icone: String, _ couleur: Color, _ aide: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icone).font(.title.bold()).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.circle)
+        .tint(couleur)
+        .help(aide)
     }
 
     func etiquette(_ texte: String, _ couleur: Color) -> some View {
         Text(texte)
-            .font(.system(size: 34, weight: .heavy))
+            .font(.system(size: 40, weight: .heavy))
             .foregroundStyle(couleur)
             .padding(8)
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(couleur, lineWidth: 4))
