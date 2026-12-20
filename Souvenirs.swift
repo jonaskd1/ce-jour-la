@@ -28,6 +28,9 @@ final class Modele: ObservableObject {
     @Published var choix: [String: Choix] = [:]
     @Published var index = 0
     @Published var message = ""
+    @Published var afficheBilan = false
+    @Published var bilan: [String: [String: Int]] =
+        (UserDefaults.standard.dictionary(forKey: "bilan") as? [String: [String: Int]]) ?? [:]
 
     let args = CommandLine.arguments
     var simulation: Bool { args.contains("--simulation") }
@@ -98,7 +101,7 @@ final class Modele: ObservableObject {
             for s in trouves {
                 let nom = PHAssetResource.assetResources(for: s.asset).first?.originalFilename ?? "?"
                 let type = s.asset.mediaType == .video ? "vidéo" : "photo"
-                print("\(f.string(from: s.date))  \(nom)  \(type)")
+                print("\(f.string(from: s.date))  \(nom)  \(type)  \(Modele.octets(s.asset)) octets")
             }
             exit(0)
         }
@@ -115,7 +118,28 @@ final class Modele: ObservableObject {
         guard index < souvenirs.count else { return }
         choix[souvenirs[index].id] = c
         index += 1
-        if index >= souvenirs.count { phase = .recap }
+        if index >= souvenirs.count { versRecap() }
+    }
+
+    // La première passe est finie : le tri du jour compte comme fait.
+    func versRecap() {
+        marquerFait()
+        phase = .recap
+    }
+
+    static func octets(_ a: PHAsset) -> Int {
+        let r = PHAssetResource.assetResources(for: a).first
+        return (r?.value(forKey: "fileSize") as? Int) ?? 0
+    }
+
+    func enregistrerBilan(photos: Int, octets: Int) {
+        guard !simulation else { return }
+        let cle = String(Self.cleDuJour.prefix(7))   // AAAA-MM
+        var e = bilan[cle] ?? ["n": 0, "o": 0]
+        e["n", default: 0] += photos
+        e["o", default: 0] += octets
+        bilan[cle] = e
+        UserDefaults.standard.set(bilan, forKey: "bilan")
     }
 
     func retour() {
@@ -143,12 +167,14 @@ final class Modele: ObservableObject {
             phase = .termine
             return
         }
+        let poids = cibles.reduce(0) { $0 + Self.octets($1) }
         PHPhotoLibrary.shared().performChanges({
             PHAssetChangeRequest.deleteAssets(cibles as NSArray)
         }) { ok, erreur in
             Task { @MainActor in
                 if ok {
                     self.marquerFait()
+                    self.enregistrerBilan(photos: cibles.count, octets: poids)
                     self.message = "\(cibles.count) photo(s) envoyées dans « Supprimés récemment » (récupérables 30 jours)."
                 } else {
                     self.message = "Rien n'a été supprimé" + (erreur.map { " : \($0.localizedDescription)" } ?? " (tu as refusé ou annulé).")
@@ -451,7 +477,7 @@ struct TriView: View {
                 Text("\(min(m.index + 1, m.souvenirs.count)) / \(m.souvenirs.count)")
                     .font(.headline).monospacedDigit()
                 Spacer()
-                Button("Récapitulatif") { m.phase = .recap }
+                Button("Récapitulatif") { m.versRecap() }
             }
             if m.index < m.souvenirs.count {
                 let s = m.souvenirs[m.index]
@@ -566,6 +592,7 @@ struct RecapView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button("Bilan") { m.afficheBilan = true }
                 if m.index < m.souvenirs.count {
                     Button("Reprendre le tri") { m.phase = .tri }
                 }
@@ -618,6 +645,59 @@ struct RecapView: View {
     }
 }
 
+// MARK: - Bilan par mois
+
+struct BilanView: View {
+    @ObservedObject var m: Modele
+    @Environment(\.dismiss) private var fermer
+
+    func joli(_ cle: String) -> String {
+        let p = cle.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 2 else { return cle }
+        var c = DateComponents(); c.year = p[0]; c.month = p[1]; c.day = 1
+        let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR"); f.dateFormat = "LLLL yyyy"
+        return Calendar.current.date(from: c).map { f.string(from: $0).capitalized } ?? cle
+    }
+
+    func taille(_ o: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(o), countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Bilan par mois").font(.title.bold())
+                Spacer()
+                Button("Fermer") { fermer() }.keyboardShortcut(.cancelAction)
+            }
+            if m.bilan.isEmpty {
+                Text("Rien de supprimé pour l'instant.").foregroundStyle(.secondary)
+            } else {
+                let mois = m.bilan.keys.sorted(by: >)
+                ForEach(mois, id: \.self) { k in
+                    HStack {
+                        Text(joli(k)).font(.title3)
+                        Spacer()
+                        Text("\(m.bilan[k]?["n"] ?? 0) photo(s) · \(taille(m.bilan[k]?["o"] ?? 0))")
+                            .font(.title3).monospacedDigit()
+                    }
+                    Divider()
+                }
+                HStack {
+                    Text("Total").font(.headline)
+                    Spacer()
+                    Text("\(m.bilan.values.reduce(0) { $0 + ($1["n"] ?? 0) }) photo(s) · \(taille(m.bilan.values.reduce(0) { $0 + ($1["o"] ?? 0) }))")
+                        .font(.headline).monospacedDigit()
+                }
+            }
+            Text("Les photos supprimées restent 30 jours dans « Supprimés récemment ».")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(24)
+        .frame(width: 460)
+    }
+}
+
 // MARK: - Racine
 
 struct Racine: View {
@@ -636,11 +716,15 @@ struct Racine: View {
             case .termine:
                 VStack(spacing: 20) {
                     Text(m.message).font(.title3).multilineTextAlignment(.center)
-                    Button("Quitter") { NSApp.terminate(nil) }.controlSize(.large)
+                    HStack {
+                        Button("Bilan par mois") { m.afficheBilan = true }
+                        Button("Quitter") { NSApp.terminate(nil) }
+                    }.controlSize(.large)
                 }.padding(40)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $m.afficheBilan) { BilanView(m: m) }
     }
 
     func texte(_ t: String) -> some View {

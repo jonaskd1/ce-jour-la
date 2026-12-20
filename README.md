@@ -12,3 +12,5 @@ puis « Valider la sélection » : les photos partent dans « Supprimés récemm
 - Lancement à la connexion : `./demarrage.sh on` / `off` (se tait si le tri du jour est déjà fait ;
   « fait » = suppression validée, ou rien à supprimer, ou aucune photo ce jour-là)
 - Trackpad : balayage horizontal à deux doigts = swipe
+- Tri « fait » pour la journée dès que la première passe est terminée (récapitulatif atteint) ; plus de relance ce jour-là.
+- Bilan par mois (photos supprimées et volume) : bouton « Bilan » dans le récapitulatif.
