@@ -101,7 +101,7 @@ final class Modele: ObservableObject {
             for s in trouves {
                 let nom = PHAssetResource.assetResources(for: s.asset).first?.originalFilename ?? "?"
                 let type = s.asset.mediaType == .video ? "vidéo" : "photo"
-                print("\(f.string(from: s.date))  \(nom)  \(type)  \(Modele.octets(s.asset)) octets")
+                print("\(f.string(from: s.date))  \(nom)  \(type)  \(Modele.octets(s.asset)) octets  miniature=\(Modele.miniature(s.asset)?.count ?? -1) octets")
             }
             exit(0)
         }
@@ -130,6 +130,44 @@ final class Modele: ObservableObject {
     static func octets(_ a: PHAsset) -> Int {
         let r = PHAssetResource.assetResources(for: a).first
         return (r?.value(forKey: "fileSize") as? Int) ?? 0
+    }
+
+    // Dossier où l'on garde une miniature de chaque photo supprimée.
+    static var dossierSupprimees: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("CeJourLa/supprimees", isDirectory: true)
+    }
+
+    // Miniature JPEG (400 px max) d'une photo ou d'une vidéo.
+    static func miniature(_ a: PHAsset) -> Data? {
+        let o = PHImageRequestOptions()
+        o.isSynchronous = true
+        o.deliveryMode = .highQualityFormat
+        o.resizeMode = .exact
+        o.isNetworkAccessAllowed = true
+        var resultat: NSImage?
+        PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: 400, height: 400),
+                                              contentMode: .aspectFit, options: o) { img, _ in resultat = img }
+        guard let img = resultat, let tiff = img.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+    }
+
+    // Écrit les miniatures sur disque : un sous-dossier par mois de SUPPRESSION.
+    static func sauverMiniatures(_ lot: [(Date, Bool, Data)]) {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let dossier = dossierSupprimees.appendingPathComponent(String(cleDuJour.prefix(7)), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
+        for (i, (date, video, data)) in lot.enumerated() {
+            let nom = "\(f.string(from: date))_\(i)\(video ? "_v" : "").jpg"
+            try? data.write(to: dossier.appendingPathComponent(nom))
+        }
+    }
+
+    static func miniaturesDuMois(_ cle: String) -> [URL] {
+        let dossier = dossierSupprimees.appendingPathComponent(cle, isDirectory: true)
+        let fichiers = (try? FileManager.default.contentsOfDirectory(at: dossier, includingPropertiesForKeys: nil)) ?? []
+        return fichiers.filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
     func enregistrerBilan(photos: Int, octets: Int) {
@@ -168,6 +206,10 @@ final class Modele: ObservableObject {
             return
         }
         let poids = cibles.reduce(0) { $0 + Self.octets($1) }
+        let lot: [(Date, Bool, Data)] = cibles.compactMap { a in
+            guard let d = Self.miniature(a) else { return nil }
+            return (a.creationDate ?? Date(), a.mediaType == .video, d)
+        }
         PHPhotoLibrary.shared().performChanges({
             PHAssetChangeRequest.deleteAssets(cibles as NSArray)
         }) { ok, erreur in
@@ -175,6 +217,7 @@ final class Modele: ObservableObject {
                 if ok {
                     self.marquerFait()
                     self.enregistrerBilan(photos: cibles.count, octets: poids)
+                    Self.sauverMiniatures(lot)
                     self.message = "\(cibles.count) photo(s) envoyées dans « Supprimés récemment » (récupérables 30 jours)."
                 } else {
                     self.message = "Rien n'a été supprimé" + (erreur.map { " : \($0.localizedDescription)" } ?? " (tu as refusé ou annulé).")
@@ -647,9 +690,60 @@ struct RecapView: View {
 
 // MARK: - Bilan par mois
 
+struct GrilleSupprimees: View {
+    let cle: String
+    let titre: String
+    let retour: () -> Void
+
+    func date(_ u: URL) -> String {
+        // nom : AAAA-MM-JJ_HH-MM-SS_n[_v].jpg
+        let p = u.lastPathComponent.prefix(10).split(separator: "-")
+        guard p.count == 3 else { return "" }
+        return "\(p[2])/\(p[1])/\(p[0])"
+    }
+
+    var body: some View {
+        let fichiers = Modele.miniaturesDuMois(cle)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button { retour() } label: { Label("Bilan", systemImage: "chevron.left") }
+                Text(titre).font(.title2.bold())
+                Spacer()
+            }
+            if fichiers.isEmpty {
+                Text("Pas de miniatures pour ce mois (les suppressions d'avant cette fonction n'en ont pas).")
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 10)], spacing: 10) {
+                    ForEach(fichiers, id: \.self) { u in
+                        VStack(spacing: 3) {
+                            Group {
+                                if let img = NSImage(contentsOf: u) {
+                                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+                                } else { Color.gray.opacity(0.2) }
+                            }
+                            .frame(width: 130, height: 130).clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(alignment: .bottomLeading) {
+                                if u.lastPathComponent.hasSuffix("_v.jpg") {
+                                    Image(systemName: "play.fill").font(.caption.bold()).foregroundStyle(.white)
+                                        .padding(5).background(.black.opacity(0.6), in: Circle()).padding(4)
+                                }
+                            }
+                            Text(date(u)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct BilanView: View {
     @ObservedObject var m: Modele
     @Environment(\.dismiss) private var fermer
+    @State private var moisChoisi: String?
 
     func joli(_ cle: String) -> String {
         let p = cle.split(separator: "-").compactMap { Int($0) }
@@ -664,6 +758,18 @@ struct BilanView: View {
     }
 
     var body: some View {
+        Group {
+            if let k = moisChoisi {
+                GrilleSupprimees(cle: k, titre: joli(k)) { moisChoisi = nil }
+            } else {
+                liste
+            }
+        }
+        .padding(24)
+        .frame(width: 640, height: 540)
+    }
+
+    var liste: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Bilan par mois").font(.title.bold())
@@ -680,7 +786,10 @@ struct BilanView: View {
                         Spacer()
                         Text("\(m.bilan[k]?["n"] ?? 0) photo(s) · \(taille(m.bilan[k]?["o"] ?? 0))")
                             .font(.title3).monospacedDigit()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { moisChoisi = k }
                     Divider()
                 }
                 HStack {
@@ -690,11 +799,10 @@ struct BilanView: View {
                         .font(.headline).monospacedDigit()
                 }
             }
-            Text("Les photos supprimées restent 30 jours dans « Supprimés récemment ».")
+            Spacer()
+            Text("Clique un mois pour revoir les photos supprimées (miniatures). Les originaux restent 30 jours dans « Supprimés récemment ».")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(24)
-        .frame(width: 460)
     }
 }
 
