@@ -54,6 +54,86 @@ final class Modele: ObservableObject {
         if CommandLine.arguments.contains("--connexion") && dejaFait { exit(0) }
     }
 
+    // « 20 décembre » : le jour cherché
+    var libelleJour: String {
+        var c = DateComponents(); c.year = 2024; c.month = mois; c.day = jour   // 2024 : bissextile, accepte le 29 fév.
+        let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR"); f.dateFormat = "d MMMM"
+        return Calendar.current.date(from: c).map { f.string(from: $0) } ?? "\(jour)/\(mois)"
+    }
+
+    // Icône du Dock : les trois photos + un disque qui affiche le jour, comme un calendrier.
+    static func iconeDuJour(jour: Int, mois: Int) -> NSImage {
+        let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR"); f.dateFormat = "MMM"
+        var c = DateComponents(); c.year = 2024; c.month = mois; c.day = 1
+        let moisCourt = (Calendar.current.date(from: c).map { f.string(from: $0) } ?? "").uppercased()
+        return NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { _ in
+            let ctx = NSGraphicsContext.current!.cgContext
+            func col(_ hex: UInt32) -> NSColor {
+                NSColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+                        blue: CGFloat(hex & 255) / 255, alpha: 1)
+            }
+            let fond = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 24, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+            col(0x2a1a5e).setFill(); fond.fill()
+            ctx.restoreGState()
+            ctx.saveGState()
+            fond.addClip()
+            NSGradient(colors: [col(0x24175a), col(0x7b2d8e), col(0xf0645a), col(0xffb457)],
+                       atLocations: [0, 0.38, 0.72, 1], colorSpace: .deviceRGB)!
+                .draw(in: NSRect(x: 100, y: 100, width: 824, height: 824), angle: 62)
+            func polaroid(_ cx: CGFloat, _ cy: CGFloat, _ angle: CGFloat, _ haut: UInt32, _ bas: UInt32, scene: Bool) {
+                ctx.saveGState()
+                ctx.translateBy(x: cx, y: cy)
+                ctx.rotate(by: angle * .pi / 180)
+                let w: CGFloat = 380, h: CGFloat = 460
+                let cadre = NSBezierPath(roundedRect: NSRect(x: -w / 2, y: -h / 2, width: w, height: h), xRadius: 20, yRadius: 20)
+                ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 28, color: NSColor.black.withAlphaComponent(0.38).cgColor)
+                col(0xfffaf2).setFill(); cadre.fill()
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                let zone = NSRect(x: -w / 2 + 26, y: -h / 2 + 96, width: w - 52, height: h - 96 - 26)
+                ctx.saveGState()
+                NSBezierPath(roundedRect: zone, xRadius: 10, yRadius: 10).addClip()
+                NSGradient(colors: [col(bas), col(haut)])!.draw(in: zone, angle: 90)
+                if scene {
+                    col(0xfff3b0).setFill()
+                    NSBezierPath(ovalIn: NSRect(x: zone.midX - 10, y: zone.midY + 20, width: 92, height: 92)).fill()
+                    let m1 = NSBezierPath()
+                    m1.move(to: NSPoint(x: zone.minX - 10, y: zone.minY))
+                    m1.line(to: NSPoint(x: zone.minX + 110, y: zone.minY + 150))
+                    m1.line(to: NSPoint(x: zone.minX + 210, y: zone.minY)); m1.close()
+                    col(0x3b2a6b).setFill(); m1.fill()
+                    let m2 = NSBezierPath()
+                    m2.move(to: NSPoint(x: zone.minX + 120, y: zone.minY))
+                    m2.line(to: NSPoint(x: zone.minX + 230, y: zone.minY + 110))
+                    m2.line(to: NSPoint(x: zone.maxX + 10, y: zone.minY)); m2.close()
+                    col(0x562f7c).setFill(); m2.fill()
+                }
+                ctx.restoreGState()
+                ctx.restoreGState()
+            }
+            polaroid(420, 590, -17, 0x8fd3d8, 0x4aa0b8, scene: false)
+            polaroid(600, 575, 13, 0xffd29a, 0xf49a6b, scene: false)
+            polaroid(512, 480, -2, 0xffc08a, 0x7aa6e0, scene: true)
+            // disque calendrier
+            let bx: CGFloat = 722, by: CGFloat = 282, br: CGFloat = 158
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 22, color: NSColor.black.withAlphaComponent(0.4).cgColor)
+            col(0xfffaf2).setFill()
+            NSBezierPath(ovalIn: NSRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)).fill()
+            ctx.restoreGState()
+            func texte(_ t: String, _ taille: CGFloat, _ couleur: NSColor, _ cy: CGFloat) {
+                let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: taille, weight: .heavy), .foregroundColor: couleur]
+                let sz = (t as NSString).size(withAttributes: a)
+                (t as NSString).draw(at: NSPoint(x: bx - sz.width / 2, y: cy - sz.height / 2), withAttributes: a)
+            }
+            texte(moisCourt, 54, col(0xe0453a), by + 86)
+            texte(String(jour), 150, col(0x3b1f6b), by - 20)
+            ctx.restoreGState()
+            return true
+        }
+    }
+
     static var cleDuJour: String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         return f.string(from: Date())
@@ -64,6 +144,20 @@ final class Modele: ObservableObject {
     }
 
     func demarrer() {
+        let icone = Self.iconeDuJour(jour: jour, mois: mois)
+        if let i = args.firstIndex(of: "--png"), i + 1 < args.count {   // essai : écrit l'icône du jour puis quitte
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 512, pixelsHigh: 512, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            icone.draw(in: NSRect(x: 0, y: 0, width: 512, height: 512))
+            NSGraphicsContext.restoreGraphicsState()
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        NSApp.applicationIconImage = icone                                   // Dock, tant que l'appli tourne
+        NSWorkspace.shared.setIcon(icone, forFile: Bundle.main.bundlePath, options: [])  // Finder / Dock au repos
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { statut in
             Task { @MainActor in
                 guard statut == .authorized || statut == .limited else {
@@ -520,6 +614,8 @@ struct TriView: View {
                 Text("\(min(m.index + 1, m.souvenirs.count)) / \(m.souvenirs.count)")
                     .font(.headline).monospacedDigit()
                 Spacer()
+                Text(m.libelleJour).font(.system(size: 30, weight: .heavy))
+                Spacer()
                 Button("Récapitulatif") { m.versRecap() }
             }
             if m.index < m.souvenirs.count {
@@ -630,7 +726,7 @@ struct RecapView: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading) {
-                    Text("Récapitulatif").font(.title.bold())
+                    Text("Récapitulatif · \(m.libelleJour)").font(.title.bold())
                     Text("Clique une photo pour changer son statut. Rouge = sera supprimée, vert = gardée.")
                         .foregroundStyle(.secondary)
                 }
