@@ -66,6 +66,12 @@ final class Modele: ObservableObject {
         let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR"); f.dateFormat = "MMM"
         var c = DateComponents(); c.year = 2024; c.month = mois; c.day = 1
         let moisCourt = (Calendar.current.date(from: c).map { f.string(from: $0) } ?? "").uppercased()
+        f.dateFormat = "MMMM"
+        let moisLong = (Calendar.current.date(from: c).map { f.string(from: $0) } ?? "").uppercased()
+        var cj = DateComponents(); cj.year = Calendar.current.component(.year, from: Date()); cj.month = mois; cj.day = jour
+        f.dateFormat = "EEEE"
+        let jourSemaine = Calendar.current.date(from: cj).map { f.string(from: $0) } ?? ""
+        _ = moisCourt
         return NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { _ in
             let ctx = NSGraphicsContext.current!.cgContext
             func col(_ hex: UInt32) -> NSColor {
@@ -112,23 +118,36 @@ final class Modele: ObservableObject {
                 ctx.restoreGState()
                 ctx.restoreGState()
             }
-            polaroid(420, 590, -17, 0x8fd3d8, 0x4aa0b8, scene: false)
-            polaroid(600, 575, 13, 0xffd29a, 0xf49a6b, scene: false)
-            polaroid(512, 480, -2, 0xffc08a, 0x7aa6e0, scene: true)
-            // disque calendrier
-            let bx: CGFloat = 722, by: CGFloat = 282, br: CGFloat = 158
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 22, color: NSColor.black.withAlphaComponent(0.4).cgColor)
-            col(0xfffaf2).setFill()
-            NSBezierPath(ovalIn: NSRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)).fill()
-            ctx.restoreGState()
-            func texte(_ t: String, _ taille: CGFloat, _ couleur: NSColor, _ cy: CGFloat) {
-                let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: taille, weight: .heavy), .foregroundColor: couleur]
-                let sz = (t as NSString).size(withAttributes: a)
-                (t as NSString).draw(at: NSPoint(x: bx - sz.width / 2, y: cy - sz.height / 2), withAttributes: a)
+            polaroid(330, 610, -16, 0x8fd3d8, 0x4aa0b8, scene: false)
+            polaroid(560, 645, 11, 0xffd29a, 0xf49a6b, scene: false)
+            polaroid(440, 560, -4, 0xffc08a, 0x7aa6e0, scene: true)
+            // feuille de calendrier, devant, avec le jour en grand
+            func texte(_ t: String, _ taille: CGFloat, _ couleur: NSColor, _ cx: CGFloat, _ cy: CGFloat, _ poids: NSFont.Weight = .heavy) {
+                let at: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: taille, weight: poids), .foregroundColor: couleur]
+                let sz = (t as NSString).size(withAttributes: at)
+                (t as NSString).draw(at: NSPoint(x: cx - sz.width / 2, y: cy - sz.height / 2), withAttributes: at)
             }
-            texte(moisCourt, 54, col(0xe0453a), by + 86)
-            texte(String(jour), 150, col(0x3b1f6b), by - 20)
+            ctx.saveGState()
+            ctx.translateBy(x: 625, y: 385)
+            ctx.rotate(by: 4 * .pi / 180)
+            let cw: CGFloat = 470, ch: CGFloat = 500
+            let carte = NSBezierPath(roundedRect: NSRect(x: -cw / 2, y: -ch / 2, width: cw, height: ch), xRadius: 40, yRadius: 40)
+            ctx.setShadow(offset: CGSize(width: 0, height: -16), blur: 32, color: NSColor.black.withAlphaComponent(0.45).cgColor)
+            col(0xfffaf2).setFill(); carte.fill()
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            ctx.saveGState()
+            carte.addClip()
+            let bandeau = NSRect(x: -cw / 2, y: ch / 2 - 130, width: cw, height: 130)
+            NSGradient(colors: [col(0xf0584a), col(0xd63a3a)])!.draw(in: bandeau, angle: -90)
+            ctx.restoreGState()
+            col(0xfffaf2).setFill()
+            for dx in [-110.0, 110.0] {
+                NSBezierPath(ovalIn: NSRect(x: CGFloat(dx) - 16, y: ch / 2 - 36, width: 32, height: 32)).fill()
+            }
+            texte(moisLong, 62, .white, 0, ch / 2 - 74)
+            texte(String(jour), 270, col(0x3b1f6b), 0, -20)
+            texte(jourSemaine, 50, col(0x8a7aa8), 0, -ch / 2 + 52, .semibold)
+            ctx.restoreGState()
             ctx.restoreGState()
             return true
         }
@@ -146,12 +165,12 @@ final class Modele: ObservableObject {
     func demarrer() {
         let icone = Self.iconeDuJour(jour: jour, mois: mois)
         if let i = args.firstIndex(of: "--png"), i + 1 < args.count {   // essai : écrit l'icône du jour puis quitte
-            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 512, pixelsHigh: 512, bitsPerSample: 8,
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8,
                                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            icone.draw(in: NSRect(x: 0, y: 0, width: 512, height: 512))
+            icone.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024))
             NSGraphicsContext.restoreGraphicsState()
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
