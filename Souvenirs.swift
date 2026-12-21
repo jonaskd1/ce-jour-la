@@ -31,6 +31,9 @@ final class Modele: ObservableObject {
     @Published var afficheBilan = false
     @Published var jours: [String: Int] =
         (UserDefaults.standard.dictionary(forKey: "jours") as? [String: Int]) ?? [:]
+    /// Volume supprimé par jour, en octets.
+    @Published var octetsJour: [String: Int] =
+        (UserDefaults.standard.dictionary(forKey: "octetsJour") as? [String: Int]) ?? [:]
     @Published var bilan: [String: [String: Int]] =
         (UserDefaults.standard.dictionary(forKey: "bilan") as? [String: [String: Int]]) ?? [:]
 
@@ -165,9 +168,13 @@ final class Modele: ObservableObject {
     }
 
     // Historique par jour de tri (calendrier) : absent = pas de tri, 0 = trié sans rien supprimer.
-    func ajouterAuJour(_ photos: Int) {
+    func ajouterAuJour(_ photos: Int, octets: Int = 0) {
         jours[Self.cleDuJour, default: 0] += photos
         UserDefaults.standard.set(jours, forKey: "jours")
+        if octets > 0 {
+            octetsJour[Self.cleDuJour, default: 0] += octets
+            UserDefaults.standard.set(octetsJour, forKey: "octetsJour")
+        }
     }
 
     func demarrer() {
@@ -293,7 +300,7 @@ final class Modele: ObservableObject {
 
     func enregistrerBilan(photos: Int, octets: Int) {
         guard !simulation else { return }
-        ajouterAuJour(photos)
+        ajouterAuJour(photos, octets: octets)
         let cle = String(Self.cleDuJour.prefix(7))   // AAAA-MM
         var e = bilan[cle] ?? ["n": 0, "o": 0]
         e["n", default: 0] += photos
@@ -817,6 +824,7 @@ struct RecapView: View {
 // Calendrier des 53 dernières semaines : plus la case est foncée en vert, plus on a supprimé.
 struct CalendrierView: View {
     let jours: [String: Int]
+    let octets: [String: Int]
     private let cote: CGFloat = 9
 
     static func couleur(_ n: Int?) -> Color {
@@ -828,6 +836,13 @@ struct CalendrierView: View {
         case 15...29: return Color.green.opacity(0.72)
         default: return Color.green
         }
+    }
+
+    func detail(_ photos: Int?, _ poids: Int?) -> String {
+        guard let photos else { return "pas de tri" }
+        if photos == 0 { return "trié, rien supprimé" }
+        let volume = poids.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        return "\(photos) photo(s) supprimée(s) · " + (volume ?? "volume non enregistré")
     }
 
     var body: some View {
@@ -857,7 +872,7 @@ struct CalendrierView: View {
                             RoundedRectangle(cornerRadius: 2)
                                 .fill(d > aujourdhui ? Color.clear : Self.couleur(n))
                                 .frame(width: cote, height: cote)
-                                .help(long.string(from: d) + " : " + (n.map { $0 == 0 ? "trié, rien supprimé" : "\($0) photo(s) supprimée(s)" } ?? "pas de tri"))
+                                .help(long.string(from: d) + " : " + detail(n, octets[cle.string(from: d)]))
                         }
                     }
                 }
@@ -966,7 +981,7 @@ struct BilanView: View {
                 Spacer()
                 Button("Fermer") { fermer() }.keyboardShortcut(.cancelAction)
             }
-            CalendrierView(jours: m.jours)
+            CalendrierView(jours: m.jours, octets: m.octetsJour)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
