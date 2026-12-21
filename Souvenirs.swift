@@ -183,22 +183,6 @@ final class Modele: ObservableObject {
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }
-        if let i = args.firstIndex(of: "--bilan-png"), i + 1 < args.count {
-            func ecrire<V: View>(_ vue: V, _ chemin: String) {
-                let h = NSHostingView(rootView: vue.background(Color(nsColor: .windowBackgroundColor)))
-                h.frame = NSRect(x: 0, y: 0, width: 640, height: 600)
-                let w = NSWindow(contentRect: h.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-                w.contentView = h
-                RunLoop.current.run(until: Date().addingTimeInterval(1))
-                guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
-                h.cacheDisplay(in: h.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: chemin))
-            }
-            let cle = String(Self.cleDuJour.prefix(7))
-            ecrire(BilanView(m: self), args[i + 1] + ".png")
-            ecrire(GrilleSupprimees(cle: cle, titre: cle) {}.padding(24).frame(width: 640, height: 600), args[i + 1] + "-grille.png")
-            exit(0)
-        }
         NSApp.applicationIconImage = icone                                   // Dock, tant que l'appli tourne
         NSWorkspace.shared.setIcon(icone, forFile: Bundle.main.bundlePath, options: [])  // Finder / Dock au repos
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { statut in
@@ -1036,7 +1020,7 @@ struct Racine: View {
                 VStack(spacing: 20) {
                     Text(m.message).font(.title3).multilineTextAlignment(.center)
                     HStack {
-                        Button("Bilan par mois") { m.afficheBilan = true }
+                        Button("Bilan") { m.afficheBilan = true }
                         Button("Quitter") { NSApp.terminate(nil) }
                     }.controlSize(.large)
                 }.padding(40)
