@@ -29,6 +29,8 @@ final class Modele: ObservableObject {
     @Published var index = 0
     @Published var message = ""
     @Published var afficheBilan = false
+    @Published var jours: [String: Int] =
+        (UserDefaults.standard.dictionary(forKey: "jours") as? [String: Int]) ?? [:]
     @Published var bilan: [String: [String: Int]] =
         (UserDefaults.standard.dictionary(forKey: "bilan") as? [String: [String: Int]]) ?? [:]
 
@@ -157,7 +159,15 @@ final class Modele: ObservableObject {
     }
     var dejaFait: Bool { UserDefaults.standard.string(forKey: "dernierTri") == Self.cleDuJour }
     func marquerFait() {
-        if !simulation { UserDefaults.standard.set(Self.cleDuJour, forKey: "dernierTri") }
+        guard !simulation else { return }
+        UserDefaults.standard.set(Self.cleDuJour, forKey: "dernierTri")
+        ajouterAuJour(0)
+    }
+
+    // Historique par jour de tri (calendrier) : absent = pas de tri, 0 = trié sans rien supprimer.
+    func ajouterAuJour(_ photos: Int) {
+        jours[Self.cleDuJour, default: 0] += photos
+        UserDefaults.standard.set(jours, forKey: "jours")
     }
 
     func demarrer() {
@@ -171,6 +181,22 @@ final class Modele: ObservableObject {
             icone.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024))
             NSGraphicsContext.restoreGraphicsState()
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        if let i = args.firstIndex(of: "--bilan-png"), i + 1 < args.count {
+            func ecrire<V: View>(_ vue: V, _ chemin: String) {
+                let h = NSHostingView(rootView: vue.background(Color(nsColor: .windowBackgroundColor)))
+                h.frame = NSRect(x: 0, y: 0, width: 640, height: 600)
+                let w = NSWindow(contentRect: h.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                w.contentView = h
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
+                h.cacheDisplay(in: h.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: chemin))
+            }
+            let cle = String(Self.cleDuJour.prefix(7))
+            ecrire(BilanView(m: self), args[i + 1] + ".png")
+            ecrire(GrilleSupprimees(cle: cle, titre: cle) {}.padding(24).frame(width: 640, height: 600), args[i + 1] + "-grille.png")
             exit(0)
         }
         NSApp.applicationIconImage = icone                                   // Dock, tant que l'appli tourne
@@ -283,6 +309,7 @@ final class Modele: ObservableObject {
 
     func enregistrerBilan(photos: Int, octets: Int) {
         guard !simulation else { return }
+        ajouterAuJour(photos)
         let cle = String(Self.cleDuJour.prefix(7))   // AAAA-MM
         var e = bilan[cle] ?? ["n": 0, "o": 0]
         e["n", default: 0] += photos
@@ -803,6 +830,71 @@ struct RecapView: View {
 
 // MARK: - Bilan par mois
 
+// Calendrier des 53 dernières semaines : plus la case est foncée en vert, plus on a supprimé.
+struct CalendrierView: View {
+    let jours: [String: Int]
+    private let cote: CGFloat = 9
+
+    static func couleur(_ n: Int?) -> Color {
+        guard let n = n else { return Color.gray.opacity(0.18) }
+        switch n {
+        case 0: return Color.blue.opacity(0.55)
+        case 1...4: return Color.green.opacity(0.3)
+        case 5...14: return Color.green.opacity(0.5)
+        case 15...29: return Color.green.opacity(0.72)
+        default: return Color.green
+        }
+    }
+
+    var body: some View {
+        var cal = Calendar(identifier: .gregorian)
+        cal.firstWeekday = 2   // lundi
+        let aujourdhui = cal.startOfDay(for: Date())
+        let lundi = cal.dateInterval(of: .weekOfYear, for: aujourdhui)!.start
+        let debut = cal.date(byAdding: .weekOfYear, value: -52, to: lundi)!
+        let cle = DateFormatter(); cle.dateFormat = "yyyy-MM-dd"
+        let long = DateFormatter(); long.locale = Locale(identifier: "fr_FR"); long.dateFormat = "d MMMM yyyy"
+        let mois = DateFormatter(); mois.locale = Locale(identifier: "fr_FR"); mois.dateFormat = "MMM"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 2) {
+                ForEach(0..<53, id: \.self) { s in
+                    let semaine = (0..<7).map { cal.date(byAdding: .day, value: s * 7 + $0, to: debut)! }
+                    VStack(spacing: 2) {
+                        Color.clear.frame(width: cote, height: 12)
+                            .overlay(alignment: .leading) {
+                                if let premier = semaine.first(where: { cal.component(.day, from: $0) == 1 }) {
+                                    Text(mois.string(from: premier)).font(.system(size: 9))
+                                        .foregroundStyle(.secondary).fixedSize()
+                                }
+                            }
+                        ForEach(semaine, id: \.self) { d in
+                            let n = jours[cle.string(from: d)]
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(d > aujourdhui ? Color.clear : Self.couleur(n))
+                                .frame(width: cote, height: cote)
+                                .help(long.string(from: d) + " : " + (n.map { $0 == 0 ? "trié, rien supprimé" : "\($0) photo(s) supprimée(s)" } ?? "pas de tri"))
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 4) {
+                carre(nil); Text("pas de tri")
+                carre(0).padding(.leading, 8); Text("trié, rien supprimé")
+                Spacer()
+                Text("moins")
+                carre(1); carre(5); carre(15); carre(30)
+                Text("plus")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    func carre(_ n: Int?) -> some View {
+        RoundedRectangle(cornerRadius: 2).fill(Self.couleur(n)).frame(width: cote, height: cote)
+    }
+}
+
 struct GrilleSupprimees: View {
     let cle: String
     let titre: String
@@ -880,40 +972,45 @@ struct BilanView: View {
             }
         }
         .padding(24)
-        .frame(width: 640, height: 540)
+        .frame(width: 640, height: 600)
     }
 
     var liste: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Bilan par mois").font(.title.bold())
+                Text("Bilan").font(.title.bold())
                 Spacer()
                 Button("Fermer") { fermer() }.keyboardShortcut(.cancelAction)
             }
-            if m.bilan.isEmpty {
-                Text("Rien de supprimé pour l'instant.").foregroundStyle(.secondary)
-            } else {
-                let mois = m.bilan.keys.sorted(by: >)
-                ForEach(mois, id: \.self) { k in
-                    HStack {
-                        Text(joli(k)).font(.title3)
-                        Spacer()
-                        Text("\(m.bilan[k]?["n"] ?? 0) photo(s) · \(taille(m.bilan[k]?["o"] ?? 0))")
-                            .font(.title3).monospacedDigit()
-                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            CalendrierView(jours: m.jours)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if m.bilan.isEmpty {
+                        Text("Rien de supprimé pour l'instant.").foregroundStyle(.secondary)
+                    } else {
+                        let mois = m.bilan.keys.sorted(by: >)
+                        ForEach(mois, id: \.self) { k in
+                            HStack {
+                                Text(joli(k)).font(.title3)
+                                Spacer()
+                                Text("\(m.bilan[k]?["n"] ?? 0) photo(s) · \(taille(m.bilan[k]?["o"] ?? 0))")
+                                    .font(.title3).monospacedDigit()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { moisChoisi = k }
+                            Divider()
+                        }
+                        HStack {
+                            Text("Total").font(.headline)
+                            Spacer()
+                            Text("\(m.bilan.values.reduce(0) { $0 + ($1["n"] ?? 0) }) photo(s) · \(taille(m.bilan.values.reduce(0) { $0 + ($1["o"] ?? 0) }))")
+                                .font(.headline).monospacedDigit()
+                        }
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { moisChoisi = k }
-                    Divider()
-                }
-                HStack {
-                    Text("Total").font(.headline)
-                    Spacer()
-                    Text("\(m.bilan.values.reduce(0) { $0 + ($1["n"] ?? 0) }) photo(s) · \(taille(m.bilan.values.reduce(0) { $0 + ($1["o"] ?? 0) }))")
-                        .font(.headline).monospacedDigit()
                 }
             }
-            Spacer()
             Text("Clique un mois pour revoir les photos supprimées (miniatures). Les originaux restent 30 jours dans « Supprimés récemment ».")
                 .font(.caption).foregroundStyle(.secondary)
         }
