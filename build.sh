@@ -11,4 +11,5 @@ cp icone/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Exigence de signature fixe (identifiant de l'appli) : macOS garde l'autorisation Photos
 # même quand on recompile, au lieu de la redemander à chaque nouvelle version.
 codesign --force --sign - -r='designated => identifier "fr.jonas.souvenirs"' "$APP"
+"$APP/Contents/MacOS/Souvenirs" --icone   # sinon l'icône de base reste affichée
 echo "OK : $APP construit"

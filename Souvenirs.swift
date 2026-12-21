@@ -19,7 +19,7 @@ struct Souvenir: Identifiable {
     let date: Date
 }
 
-enum Phase { case chargement, refuse, vide, tri, recap, termine }
+enum Phase { case chargement, refuse, tri, recap, bilan }
 
 @MainActor
 final class Modele: ObservableObject {
@@ -28,7 +28,6 @@ final class Modele: ObservableObject {
     @Published var choix: [String: Choix] = [:]
     @Published var index = 0
     @Published var message = ""
-    @Published var afficheBilan = false
     @Published var jours: [String: Int] =
         (UserDefaults.standard.dictionary(forKey: "jours") as? [String: Int]) ?? [:]
     /// Volume supprimé par jour, en octets.
@@ -37,8 +36,6 @@ final class Modele: ObservableObject {
     /// Nombre de photos soumises au tri, par jour.
     @Published var vuesJour: [String: Int] =
         (UserDefaults.standard.dictionary(forKey: "vuesJour") as? [String: Int]) ?? [:]
-    /// Jours dont le volume est une estimation (affiché avec « ≈ »).
-    let joursEstimes = Set(UserDefaults.standard.stringArray(forKey: "joursEstimes") ?? [])
     @Published var bilan: [String: [String: Int]] =
         (UserDefaults.standard.dictionary(forKey: "bilan") as? [String: [String: Int]]) ?? [:]
 
@@ -61,7 +58,12 @@ final class Modele: ObservableObject {
         mois = m
         jour = j
         // Lancé à l'ouverture de session : si le tri du jour est déjà fait, on se tait.
-        if CommandLine.arguments.contains("--connexion") && dejaFait { exit(0) }
+        let sortir = CommandLine.arguments.contains("--connexion") && dejaFait
+        // « --icone » : ne fait que redessiner l'icône (appelé après chaque construction).
+        if sortir || CommandLine.arguments.contains("--icone") {
+            NSWorkspace.shared.setIcon(Self.iconeDuJour(jour: j, mois: m), forFile: Bundle.main.bundlePath, options: [])
+            exit(0)
+        }
     }
 
     // « 20 décembre » : le jour cherché
@@ -213,7 +215,7 @@ final class Modele: ObservableObject {
         }
     }
 
-    func chercher() {
+    func chercher(retri: Bool = false) {
         let cal = Calendar.current
         let annee = cal.component(.year, from: Date())
         var trouves: [Souvenir] = []
@@ -242,10 +244,16 @@ final class Modele: ObservableObject {
             }
             exit(0)
         }
+        relireMarques()
         if trouves.isEmpty {
+            index = 0
+            message = dejaFait ? "Plus aucune photo à retrier aujourd'hui." : "Aucune photo prise un \(jour)/\(mois) les années précédentes."
             marquerFait()
             if args.contains("--connexion") { exit(0) }
-            phase = .vide
+            phase = .bilan
+        } else if retri || (dejaFait && !args.contains("--date")) {
+            index = souvenirs.count
+            phase = retri ? .recap : .bilan
         } else {
             phase = .tri
         }
@@ -254,13 +262,14 @@ final class Modele: ObservableObject {
     func noter(_ c: Choix) {
         guard index < souvenirs.count else { return }
         choix[souvenirs[index].id] = c
+        sauverMarques()
         index += 1
         if index >= souvenirs.count { versRecap() }
     }
 
     // La première passe est finie : le tri du jour compte comme fait.
     func versRecap() {
-        marquerFait()
+        if index >= souvenirs.count { marquerFait() }
         phase = .recap
     }
 
@@ -333,21 +342,42 @@ final class Modele: ObservableObject {
 
     func basculer(_ s: Souvenir) {
         choix[s.id] = (etat(s) == .supprimer) ? .garder : .supprimer
+        sauverMarques()
     }
 
     var nbASupprimer: Int { souvenirs.filter { etat($0) == .supprimer }.count }
+
+    // Photos cochées « à supprimer » aujourd'hui, pour les retrouver au lancement suivant.
+    func sauverMarques() {
+        guard !simulation else { return }
+        let ids = choix.filter { $0.value == .supprimer }.map { $0.key }
+        UserDefaults.standard.set([Self.cleDuJour: ids], forKey: "aSupprimer")
+    }
+
+    func relireMarques() {
+        let marques = UserDefaults.standard.dictionary(forKey: "aSupprimer") as? [String: [String]]
+        for id in marques?[Self.cleDuJour] ?? [] { choix[id] = .supprimer }
+    }
+
+    // Depuis le bilan : repart de la sélection du jour. La liste est relue dans Photos,
+    // pour ne jamais représenter (ni recompter) des photos déjà supprimées.
+    func retrier() {
+        message = ""
+        if index < souvenirs.count { phase = .tri; return }   // tri pas fini : on continue
+        chercher(retri: true)
+    }
 
     func valider() {
         let cibles = souvenirs.filter { etat($0) == .supprimer }.map { $0.asset }
         if cibles.isEmpty {
             marquerFait()
             message = "Rien à supprimer. Le tri d'aujourd'hui est terminé."
-            phase = .termine
+            phase = .bilan
             return
         }
         if simulation {
             message = "SIMULATION : \(cibles.count) photo(s) auraient été envoyées dans Supprimés récemment. Rien n'a été supprimé."
-            phase = .termine
+            phase = .bilan
             return
         }
         let poids = cibles.reduce(0) { $0 + Self.octets($1) }
@@ -363,11 +393,14 @@ final class Modele: ObservableObject {
                     self.marquerFait()
                     self.enregistrerBilan(photos: cibles.count, octets: poids)
                     Self.sauverMiniatures(lot)
+                    self.index = self.souvenirs.count
+                    self.choix = [:]
+                    self.sauverMarques()
                     self.message = "\(cibles.count) photo(s) envoyées dans « Supprimés récemment » (récupérables 30 jours)."
                 } else {
                     self.message = "Rien n'a été supprimé" + (erreur.map { " : \($0.localizedDescription)" } ?? " (tu as refusé ou annulé).")
                 }
-                self.phase = .termine
+                self.phase = .bilan
             }
         }
     }
@@ -782,7 +815,7 @@ struct RecapView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Bilan") { m.afficheBilan = true }
+                Button("Bilan") { m.phase = .bilan }
                 if m.index < m.souvenirs.count {
                     Button("Reprendre le tri") { m.phase = .tri }
                 }
@@ -972,7 +1005,6 @@ struct GrilleSupprimees: View {
 
 struct BilanView: View {
     @ObservedObject var m: Modele
-    @Environment(\.dismiss) private var fermer
     @State private var ouvert: String?
 
     func joli(_ cle: String) -> String {
@@ -991,7 +1023,7 @@ struct BilanView: View {
     var body: some View {
         liste
             .padding(24)
-            .frame(width: 760, height: 680)
+            .frame(maxWidth: 760, maxHeight: .infinity)
             // Le jour le plus récent avec des suppressions est déjà déplié.
             .onAppear { ouvert = m.jours.filter { $0.value > 0 }.keys.max() }
     }
@@ -1004,26 +1036,19 @@ struct BilanView: View {
 
     func volume(_ cle: String) -> String {
         if (m.jours[cle] ?? 0) == 0 { return "0 octet" }
-        let approx = m.joursEstimes.contains(cle) ? "≈ " : ""
-        return m.octetsJour[cle].map { approx + taille($0) } ?? "volume non enregistré"
-    }
-
-    func approxMois(_ cle: String) -> String {
-        m.joursEstimes.contains(where: { $0.hasPrefix(cle) }) ? "≈ " : ""
+        return m.octetsJour[cle].map { taille($0) } ?? "volume non enregistré"
     }
 
     func resume(_ cle: String) -> [String] {
         let supprimees = m.jours[cle] ?? 0
-        let approx = m.joursEstimes.contains(cle) ? "≈ " : ""
-        let triees = m.vuesJour[cle].map { approx + "\($0) triée(s)" } ?? "triées : non enregistré"
+        let triees = m.vuesJour[cle].map { "\($0) triée(s)" } ?? "triées : non enregistré"
         return [jolieDate(cle), "\(triees) · \(supprimees) supprimée(s)", volume(cle)]
     }
 
     func chiffres(_ cle: String) -> String {
         let supprimees = m.jours[cle] ?? 0
         guard let vues = m.vuesJour[cle] else { return "\(supprimees) supprimée(s) · \(volume(cle))" }
-        let approx = m.joursEstimes.contains(cle) ? "≈ " : ""
-        return "\(approx)\(vues) soumise(s) · \(vues - supprimees) gardée(s) · \(supprimees) supprimée(s) · \(volume(cle))"
+        return "\(vues) soumise(s) · \(vues - supprimees) gardée(s) · \(supprimees) supprimée(s) · \(volume(cle))"
     }
 
     func ligneJour(_ cle: String) -> some View {
@@ -1058,7 +1083,11 @@ struct BilanView: View {
             HStack {
                 Text("Bilan").font(.title.bold())
                 Spacer()
-                Button("Fermer") { fermer() }.keyboardShortcut(.cancelAction)
+                Button(m.nbASupprimer > 0 ? "Retrier (\(m.nbASupprimer) à supprimer)" : "Retrier") { m.retrier() }
+                    .controlSize(.large)
+            }
+            if !m.message.isEmpty {
+                Text(m.message).foregroundStyle(.secondary)
             }
             CalendrierView(jours: m.jours, resume: resume)
                 .zIndex(1)
@@ -1069,23 +1098,22 @@ struct BilanView: View {
                         Text("Aucun tri pour l'instant.").foregroundStyle(.secondary)
                     }
                     ForEach(m.jours.keys.sorted(by: >), id: \.self) { k in ligneJour(k) }
-                }
-            }
-            Divider()
-            ForEach(m.bilan.keys.sorted(by: >).prefix(3), id: \.self) { k in
-                HStack {
-                    Text(joli(k))
-                    Spacer()
-                    Text("\(m.bilan[k]?["n"] ?? 0) photo(s) supprimée(s) · \(approxMois(k))\(taille(m.bilan[k]?["o"] ?? 0))")
-                        .monospacedDigit()
-                }
-            }
-            if m.bilan.count > 1 {
-                HStack {
-                    Text("Total").font(.headline)
-                    Spacer()
-                    Text("\(m.bilan.values.reduce(0) { $0 + ($1["n"] ?? 0) }) photo(s) · \(approxMois(""))\(taille(m.bilan.values.reduce(0) { $0 + ($1["o"] ?? 0) }))")
-                        .font(.headline).monospacedDigit()
+                    ForEach(m.bilan.keys.sorted(by: >), id: \.self) { k in
+                        HStack {
+                            Text(joli(k))
+                            Spacer()
+                            Text("\(m.bilan[k]?["n"] ?? 0) photo(s) supprimée(s) · \(taille(m.bilan[k]?["o"] ?? 0))")
+                                .monospacedDigit()
+                        }
+                    }
+                    if m.bilan.count > 1 {
+                        HStack {
+                            Text("Total").font(.headline)
+                            Spacer()
+                            Text("\(m.bilan.values.reduce(0) { $0 + ($1["n"] ?? 0) }) photo(s) · \(taille(m.bilan.values.reduce(0) { $0 + ($1["o"] ?? 0) }))")
+                                .font(.headline).monospacedDigit()
+                        }
+                    }
                 }
             }
             Text("Les originaux restent 30 jours dans « Supprimés récemment ».")
@@ -1105,22 +1133,12 @@ struct Racine: View {
             case .chargement: ProgressView("Recherche des photos…")
             case .refuse:
                 texte("Accès à Photos refusé. Autorise-le dans Réglages Système → Confidentialité et sécurité → Photos.")
-            case .vide:
-                texte("Aucune photo prise un \(m.jour)/\(m.mois) les années précédentes.")
             case .tri: TriView(m: m)
             case .recap: RecapView(m: m)
-            case .termine:
-                VStack(spacing: 20) {
-                    Text(m.message).font(.title3).multilineTextAlignment(.center)
-                    HStack {
-                        Button("Bilan") { m.afficheBilan = true }
-                        Button("Quitter") { NSApp.terminate(nil) }
-                    }.controlSize(.large)
-                }.padding(40)
+            case .bilan: BilanView(m: m)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(isPresented: $m.afficheBilan) { BilanView(m: m) }
     }
 
     func texte(_ t: String) -> some View {
