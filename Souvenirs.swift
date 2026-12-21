@@ -513,7 +513,7 @@ struct ColonneView: View {
                 }
             }
         }
-        .frame(width: 150)
+        .frame(width: 108)
         .background(Color.black.opacity(0.15))
     }
 
@@ -521,7 +521,7 @@ struct ColonneView: View {
         let c = m.choix[s.id]
         let actuel = (i == courant)
         let couleur: Color = c == .supprimer ? .red : (c == .garder ? .green : .gray.opacity(0.4))
-        return Vignette(asset: s.asset, taille: CGSize(width: 120, height: 120), remplir: true)
+        return Vignette(asset: s.asset, taille: CGSize(width: 80, height: 80), remplir: true)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .opacity(c == .supprimer ? 0.55 : 1)
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(actuel ? Color.white : couleur, lineWidth: actuel ? 4 : 3))
@@ -828,7 +828,7 @@ struct GrilleSupprimees: View {
                     .foregroundStyle(.secondary)
             }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 10) {
                     ForEach(fichiers, id: \.self) { u in
                         VStack(spacing: 3) {
                             Group {
@@ -836,7 +836,7 @@ struct GrilleSupprimees: View {
                                     Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
                                 } else { Color.gray.opacity(0.2) }
                             }
-                            .frame(width: 130, height: 130).clipped()
+                            .frame(width: 84, height: 84).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay(alignment: .bottomLeading) {
                                 if u.lastPathComponent.hasSuffix("_v.jpg") {
