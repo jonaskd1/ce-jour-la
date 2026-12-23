@@ -10,8 +10,8 @@ Tu gardes, tu jettes, ou tu mets un cœur. En quelques minutes par jour, ta phot
 - Rien n'est supprimé sans ton accord : tu relis ta sélection, tu valides, puis macOS demande confirmation.
 - Le coup de cœur, lui, est enregistré tout de suite dans Photos.
 - L'app n'envoie tes photos nulle part.
-- Pour que tu puisses revoir ce que tu as jeté, elle garde sur ton Mac une **petite copie** de chaque photo supprimée,
-  même après les 30 jours. Voir « Désinstaller » pour les effacer.
+- Pour que tu puisses revoir ce que tu as jeté, elle garde une **petite copie** de chaque photo supprimée pendant
+  30 jours. Pour récupérer une photo : clique sa miniature, puis dans Photos → « Supprimés récemment » → Récupérer.
 
 ## Ce qu'il te faut
 
@@ -93,7 +93,7 @@ cd ~/ce-jour-la && bash demarrage.sh off
 ```
 
 Puis mets le dossier `ce-jour-la` à la corbeille.
-Pour effacer aussi les petites copies : dans le Finder, menu **Aller** → **Aller au dossier**,
+Pour effacer aussi les petites copies restantes : dans le Finder, menu **Aller** → **Aller au dossier**,
 colle `~/Library/Application Support/CeJourLa` et mets ce dossier à la corbeille.
 
 ## Si ça coince

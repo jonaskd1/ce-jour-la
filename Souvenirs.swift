@@ -197,6 +197,7 @@ final class Modele: ObservableObject {
     }
 
     func demarrer() {
+        if !simulation { Self.purgerMiniatures(dans: Self.dossierSupprimees) }
         let icone = Self.iconeDuJour(jour: jour, mois: mois)
         if let i = args.firstIndex(of: "--png"), i + 1 < args.count {   // essai : écrit l'icône du jour puis quitte
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8,
@@ -319,6 +320,18 @@ final class Modele: ObservableObject {
         for (i, (date, video, data)) in lot.enumerated() {
             let nom = "\(f.string(from: date))_\(i)\(video ? "_v" : "").jpg"
             try? data.write(to: dossier.appendingPathComponent(nom))
+        }
+    }
+
+    // Comme « Supprimés récemment » : au bout de 30 jours, la miniature disparaît aussi.
+    static func purgerMiniatures(dans dossier: URL, maintenant: Date = Date()) {
+        let limite = maintenant.addingTimeInterval(-30 * 86400)
+        let tout = FileManager.default.enumerator(at: dossier, includingPropertiesForKeys: [.contentModificationDateKey])
+        while let u = tout?.nextObject() as? URL {
+            guard u.pathExtension == "jpg",   // écrite au moment de la suppression
+                  let d = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  d < limite else { continue }
+            try? FileManager.default.removeItem(at: u)
         }
     }
 
@@ -1122,6 +1135,13 @@ struct GrilleSupprimees: View {
                             }
                             Text(date(u)).font(.caption).foregroundStyle(.secondary)
                         }
+                        // Apple ne laisse aucune appli restaurer une photo : on ouvre Photos.
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Photos.app"),
+                                                               configuration: NSWorkspace.OpenConfiguration())
+                        }
+                        .help("Pour la récupérer : dans Photos, « Supprimés récemment » → Récupérer")
                     }
                 }
     }
@@ -1224,7 +1244,7 @@ struct BilanView: View {
                     GrilleSupprimees(fichiers: fichiers)
                 } else {
                     Text((m.jours[cle] ?? 0) == 0 ? "Rien supprimé ce jour-là."
-                         : "Pas d'aperçu pour ce jour (suppression d'avant cette fonction).")
+                         : "Plus d'aperçu : ils sont effacés au bout de 30 jours.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
