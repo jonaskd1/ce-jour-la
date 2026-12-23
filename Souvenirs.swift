@@ -258,7 +258,7 @@ final class Modele: ObservableObject {
         premierChargement = false
         if trouves.isEmpty {
             index = 0
-            message = retri ? "Plus aucune photo à retrier pour le \(libelleJour)."
+            message = retri || (jours[cleTri] ?? 0) > 0 ? "Plus aucune photo à retrier pour le \(libelleJour)."
                             : "Aucune photo prise un \(libelleJour) les années précédentes."
             marquerFait()
             if aLaConnexion { exit(0) }
@@ -280,7 +280,8 @@ final class Modele: ObservableObject {
 
     // La première passe est finie : le tri du jour compte comme fait.
     func versRecap() {
-        if index >= souvenirs.count { marquerFait() }
+        // Un jour rattrapé ne compte qu'une fois validé : sinon la case rouge disparaît trop tôt.
+        if index >= souvenirs.count && !rattrapage { marquerFait() }
         phase = .recap
     }
 
@@ -412,7 +413,11 @@ final class Modele: ObservableObject {
         souvenirs = []; choix = [:]; index = 0; message = ""
     }
 
+    // Tri d'aujourd'hui mis de côté pendant un rattrapage.
+    private var enPause: (souvenirs: [Souvenir], choix: [String: Choix], coeurs: Set<String>, index: Int)?
+
     func rattraper(_ cle: String) {
+        if !rattrapage { enPause = (souvenirs, choix, coeurs, index) }
         choisirJour(cle)
         chercher()
     }
@@ -429,6 +434,11 @@ final class Modele: ObservableObject {
         message = ""
         if rattrapage {   // « Retrier » parle toujours d'aujourd'hui
             choisirJour(Self.cleDuJour)
+            if let p = enPause, p.index < p.souvenirs.count {   // tri pas fini : on reprend où on en était
+                (souvenirs, choix, coeurs, index) = (p.souvenirs, p.choix, p.coeurs, p.index)
+                phase = .tri
+                return
+            }
             chercher(retri: dejaFait)
             return
         }
@@ -466,7 +476,7 @@ final class Modele: ObservableObject {
                     self.index = self.souvenirs.count
                     self.choix = [:]
                     self.sauverMarques()
-                    self.message = "Envoyé dans « Supprimés récemment » : \(pluriel(cibles.count, "photo")) (récupérables 30 jours)."
+                    self.message = "Envoyé dans « Supprimés récemment » : \(pluriel(cibles.count, "photo")) (à récupérer sous 30 jours si besoin)."
                 } else {
                     self.message = "Rien n'a été supprimé" + (erreur.map { " : \($0.localizedDescription)" } ?? " (tu as refusé ou annulé).")
                 }

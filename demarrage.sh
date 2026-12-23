@@ -10,6 +10,7 @@ DOSSIER="$(dirname "$APP")"
 ICONE="$HOME/Library/LaunchAgents/fr.jonas.souvenirs.icone.plist"
 case "$1" in
   on)
+    mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$PLIST" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
