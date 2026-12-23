@@ -26,6 +26,9 @@ final class Modele: ObservableObject {
     @Published var phase = Phase.chargement
     @Published var souvenirs: [Souvenir] = []
     @Published var choix: [String: Choix] = [:]
+    /// Coups de cœur (favoris de Photos), et ceux posés par l'appli depuis son ouverture.
+    @Published var coeurs: Set<String> = []
+    private var coeursAjoutes: Set<String> = []
     @Published var index = 0
     @Published var message = ""
     @Published var jours: [String: Int] =
@@ -238,6 +241,7 @@ final class Modele: ObservableObject {
             }
         }
         souvenirs = trouves
+        coeurs = Set(trouves.filter { $0.asset.isFavorite }.map { $0.id })
 
         if modeListe {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
@@ -269,8 +273,7 @@ final class Modele: ObservableObject {
 
     func noter(_ c: Choix) {
         guard index < souvenirs.count else { return }
-        choix[souvenirs[index].id] = c
-        sauverMarques()
+        marquer(souvenirs[index], c)
         index += 1
         if index >= souvenirs.count { versRecap() }
     }
@@ -349,8 +352,39 @@ final class Modele: ObservableObject {
     func etat(_ s: Souvenir) -> Choix { choix[s.id] ?? .garder }
 
     func basculer(_ s: Souvenir) {
-        choix[s.id] = (etat(s) == .supprimer) ? .garder : .supprimer
+        marquer(s, etat(s) == .supprimer ? .garder : .supprimer)
+    }
+
+    func marquer(_ s: Souvenir, _ c: Choix) {
+        // Une photo à jeter perd le cœur que l'appli venait de lui mettre (pas un ancien favori).
+        if c == .supprimer && coeursAjoutes.contains(s.id) { aimer(s, false) }
+        choix[s.id] = c
         sauverMarques()
+    }
+
+    func aUnCoeur(_ s: Souvenir) -> Bool { coeurs.contains(s.id) && etat(s) != .supprimer }
+
+    // Le favori est écrit tout de suite dans Photos (rien en simulation).
+    func aimer(_ s: Souvenir, _ oui: Bool) {
+        guard coeurs.contains(s.id) != oui, s.asset.canPerform(.properties) else { return }
+        if oui { coeurs.insert(s.id); coeursAjoutes.insert(s.id) }
+        else { coeurs.remove(s.id); coeursAjoutes.remove(s.id) }
+        guard !simulation else { return }
+        PHPhotoLibrary.shared().performChanges({
+            PHAssetChangeRequest(for: s.asset).isFavorite = oui
+        }) { ok, _ in
+            guard !ok else { return }
+            Task { @MainActor in   // refusé par Photos : on remet l'affichage d'avant
+                if oui { self.coeurs.remove(s.id) } else { self.coeurs.insert(s.id) }
+            }
+        }
+    }
+
+    // Garder + favori + photo suivante.
+    func coupDeCoeur() {
+        guard index < souvenirs.count else { return }
+        aimer(souvenirs[index], true)
+        noter(.garder)
     }
 
     var nbASupprimer: Int { souvenirs.filter { etat($0) == .supprimer }.count }
@@ -411,7 +445,7 @@ final class Modele: ObservableObject {
             return
         }
         if simulation {
-            message = "SIMULATION : \(cibles.count) photo(s) auraient été envoyées dans Supprimés récemment. Rien n'a été supprimé."
+            message = "SIMULATION : \(pluriel(cibles.count, "photo")) à envoyer dans Supprimés récemment. Rien n'a été supprimé."
             phase = .bilan
             return
         }
@@ -432,7 +466,7 @@ final class Modele: ObservableObject {
                     self.index = self.souvenirs.count
                     self.choix = [:]
                     self.sauverMarques()
-                    self.message = "\(cibles.count) photo(s) envoyées dans « Supprimés récemment » (récupérables 30 jours)."
+                    self.message = "Envoyé dans « Supprimés récemment » : \(pluriel(cibles.count, "photo")) (récupérables 30 jours)."
                 } else {
                     self.message = "Rien n'a été supprimé" + (erreur.map { " : \($0.localizedDescription)" } ?? " (tu as refusé ou annulé).")
                 }
@@ -623,7 +657,7 @@ struct ColonneView: View {
     func miniature(_ i: Int, _ s: Souvenir) -> some View {
         let c = m.choix[s.id]
         let actuel = (i == courant)
-        let couleur: Color = c == .supprimer ? .red : (c == .garder ? .green : .gray.opacity(0.4))
+        let couleur: Color = c == .supprimer ? .red : (m.aUnCoeur(s) ? .pink : (c == .garder ? .green : .gray.opacity(0.4)))
         return Vignette(asset: s.asset, taille: CGSize(width: 80, height: 80), remplir: true)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .opacity(c == .supprimer ? 0.55 : 1)
@@ -644,11 +678,16 @@ struct ColonneView: View {
                         .help("Une autre photo a été prise juste à côté : doublon possible")
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if m.aUnCoeur(s) {
+                    Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).padding(6)
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { aller(i) }
             .contextMenu {
-                Button("Supprimer") { m.choix[s.id] = .supprimer }
-                Button("Garder") { m.choix[s.id] = .garder }
+                Button("Supprimer") { m.marquer(s, .supprimer) }
+                Button("Garder") { m.marquer(s, .garder) }
             }
     }
 }
@@ -699,6 +738,11 @@ struct TriView: View {
         m.noter(c)
     }
 
+    func aimer() {
+        withAnimation(.easeOut(duration: 0.15)) { decalage = .zero }
+        m.coupDeCoeur()
+    }
+
     func recharger() {
         lecteur.arreter()
         if m.index < m.souvenirs.count, m.souvenirs[m.index].asset.mediaType == .video {
@@ -724,6 +768,7 @@ struct TriView: View {
         .onDisappear { lecteur.arreter(); arreterMoniteur() }
         .onKeyPress(.leftArrow) { decider(.supprimer); return .handled }
         .onKeyPress(.rightArrow) { decider(.garder); return .handled }
+        .onKeyPress(.upArrow) { aimer(); return .handled }
         .onKeyPress("z") { m.retour(); return .handled }
         .onKeyPress(.space) { if estVideo { lecteur.basculer() }; return .handled }
     }
@@ -757,6 +802,9 @@ struct TriView: View {
                         .overlay(alignment: .topTrailing) {
                             if decalage.width > 40 { etiquette("OK", .green) }
                         }
+                        .overlay(alignment: .bottom) {
+                            if decalage.height < -60 && abs(decalage.width) < 140 { etiquette("♥", .pink) }
+                        }
                         .offset(x: decalage.width, y: decalage.height * 0.2)
                         .rotationEffect(.degrees(Double(decalage.width) / 25))
                         .gesture(
@@ -765,6 +813,7 @@ struct TriView: View {
                                 .onEnded { v in
                                     if v.translation.width > 140 { decider(.garder) }
                                     else if v.translation.width < -140 { decider(.supprimer) }
+                                    else if v.translation.height < -140 { aimer() }
                                     else { withAnimation(.spring) { decalage = .zero } }
                                 }
                         )
@@ -772,12 +821,16 @@ struct TriView: View {
                     .frame(width: g.size.width, height: g.size.height)
                 }
                 if estVideo { controlesVideo }
-                Text(fr(s.date)).font(.title3)
-                HStack(spacing: 28) {
-                    rond("xmark", .red, "Supprimer (←)") { decider(.supprimer) }
-                    rond("arrow.uturn.backward", .gray, "Revenir à la photo précédente (Z)") { m.retour() }
+                HStack(spacing: 6) {
+                    if m.coeurs.contains(s.id) { Image(systemName: "heart.fill").foregroundStyle(.pink) }
+                    Text(fr(s.date)).font(.title3)
+                }
+                HStack(alignment: .top, spacing: 28) {
+                    rond("xmark", .red, "Supprimer", "←") { decider(.supprimer) }
+                    rond("arrow.uturn.backward", .gray, "Retour", "Z") { m.retour() }
                         .disabled(m.index == 0)
-                    rond("checkmark", .green, "Garder (→)") { decider(.garder) }
+                    rond("heart.fill", .pink, "Coup de cœur", "↑") { aimer() }
+                    rond("checkmark", .green, "Garder", "→") { decider(.garder) }
                 }
             }
         }
@@ -812,14 +865,17 @@ struct TriView: View {
         .padding(.horizontal, 8)
     }
 
-    func rond(_ icone: String, _ couleur: Color, _ aide: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icone).font(.title.bold()).frame(width: 44, height: 44)
+    func rond(_ icone: String, _ couleur: Color, _ nom: String, _ touche: String, _ action: @escaping () -> Void) -> some View {
+        VStack(spacing: 4) {
+            Button(action: action) {
+                Image(systemName: icone).font(.title.bold()).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.circle)
+            .tint(couleur)
+            Text("\(nom)  \(touche)").font(.caption).foregroundStyle(.secondary)
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.circle)
-        .tint(couleur)
-        .help(aide)
+        .frame(width: 90)
     }
 
     func etiquette(_ texte: String, _ couleur: Color) -> some View {
@@ -848,7 +904,7 @@ struct RecapView: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text("Récapitulatif · \(m.libelleJour)").font(.title.bold())
-                    Text("Clique une photo pour changer son statut. Rouge = sera supprimée, vert = gardée.")
+                    Text("Clique une photo pour changer son statut. Rouge = sera supprimée, vert = gardée, cœur = favori dans Photos.")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -871,7 +927,7 @@ struct RecapView: View {
             }
             Divider()
             HStack {
-                Text("\(m.nbASupprimer) à supprimer · \(m.souvenirs.count - m.nbASupprimer) gardée(s)")
+                Text("\(m.nbASupprimer) à supprimer · \(pluriel(m.souvenirs.count - m.nbASupprimer, "gardée"))")
                     .font(.headline)
                 Spacer()
                 Button {
@@ -902,12 +958,27 @@ struct RecapView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { m.basculer(s) }
+            .overlay(alignment: .topLeading) {
+                Button {
+                    let oui = !m.aUnCoeur(s)
+                    if oui { m.marquer(s, .garder) }
+                    m.aimer(s, oui)
+                } label: {
+                    Image(systemName: m.aUnCoeur(s) ? "heart.fill" : "heart")
+                        .font(.title3).foregroundStyle(m.aUnCoeur(s) ? .pink : .white)
+                        .shadow(color: .black, radius: 3).padding(8)
+                }
+                .buttonStyle(.plain)
+                .help("Coup de cœur : la photo devient un favori dans Photos")
+            }
     }
 }
 
 // MARK: - Bilan par mois
 
 // Calendrier des 53 dernières semaines : plus la case est foncée en vert, plus on a supprimé.
+func pluriel(_ n: Int, _ mot: String) -> String { "\(n) \(mot)\(n > 1 ? "s" : "")" }
+
 struct CalendrierView: View {
     let jours: [String: Int]
     /// Texte de la pop : date, photos triées et supprimées, volume.
@@ -1083,18 +1154,18 @@ struct BilanView: View {
     func resume(_ cle: String) -> [String] {
         if m.manque(cle) { return [jolieDate(cle), "Jour manqué", "Clique pour le trier"] }
         let supprimees = m.jours[cle] ?? 0
-        let triees = m.vuesJour[cle].map { "\($0) triée(s)" } ?? "triées : non enregistré"
-        return [jolieDate(cle), "\(triees) · \(supprimees) supprimée(s)", volume(cle)]
+        let triees = m.vuesJour[cle].map { pluriel($0, "triée") } ?? "triées : non enregistré"
+        return [jolieDate(cle), "\(triees) · \(pluriel(supprimees, "supprimée"))", volume(cle)]
     }
 
     func chiffres(_ cle: String) -> String {
         let supprimees = m.jours[cle] ?? 0
-        return "\(supprimees) supprimée(s) · \(volume(cle))"
+        return "\(pluriel(supprimees, "supprimée")) · \(volume(cle))"
     }
 
     // Soumises / gardées : seulement une fois le jour déplié.
     func detail(_ cle: String) -> String? {
-        m.vuesJour[cle].map { "\($0) soumise(s) · \($0 - (m.jours[cle] ?? 0)) gardée(s)" }
+        m.vuesJour[cle].map { "\(pluriel($0, "triée")) · \(pluriel($0 - (m.jours[cle] ?? 0), "gardée"))" }
     }
 
     // Les mois du bilan, plus ceux où tout a été gardé (absents du bilan).
@@ -1108,14 +1179,14 @@ struct BilanView: View {
         let debut = f.string(from: Calendar.current.date(byAdding: .day, value: -364, to: Date()) ?? Date())
         let n = m.jours.filter { $0.key >= debut }.values.reduce(0, +)
         let o = m.octetsJour.filter { $0.key >= debut }.values.reduce(0, +)
-        return "\(n) supprimée(s) · \(n == 0 ? "0 octet" : taille(o)) sur 365 jours"
+        return "\(pluriel(n, "supprimée")) · \(n == 0 ? "0 octet" : taille(o)) sur 365 jours"
     }
 
     func enTeteMois(_ cle: String) -> some View {
         HStack {
             Text(joli(cle)).font(.title3.bold())
             Spacer()
-            Text("\(m.bilan[cle]?["n"] ?? 0) supprimée(s) · \((m.bilan[cle]?["n"] ?? 0) == 0 ? "0 octet" : taille(m.bilan[cle]?["o"] ?? 0))")
+            Text("\(pluriel(m.bilan[cle]?["n"] ?? 0, "supprimée")) · \((m.bilan[cle]?["n"] ?? 0) == 0 ? "0 octet" : taille(m.bilan[cle]?["o"] ?? 0))")
                 .font(.headline).monospacedDigit()
         }
         .padding(.top, 6)
