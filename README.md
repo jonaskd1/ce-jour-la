@@ -1,16 +1,96 @@
-# Ce jour-là (Mac)
+# Ce jour-là 📸
 
-Trie les photos prises le même jour du calendrier les années précédentes.
-Swipe ← supprimer / → garder (ou flèches du clavier, Z = retour), récapitulatif modifiable,
-puis « Valider la sélection » : les photos partent dans « Supprimés récemment » (macOS demande une confirmation).
+Chaque jour, cette petite app pour Mac te montre les photos prises **le même jour les années d'avant**.
+Tu gardes, tu jettes, ou tu mets un cœur. En quelques minutes par jour, ta photothèque se nettoie.
 
-- Construire : `./build.sh` puis `open Ce jour-là.app`
-- Tester sans rien supprimer : `open -n Ce jour-là.app --args --simulation`
-- Lister seulement : `open -W -n --stdout "$PWD/liste.txt" Ce jour-là.app --args --liste`
-- Autre jour : `--date MM-JJ`
+## À lire avant
 
-- Lancement à la connexion : `./demarrage.sh on` / `off` (se tait si le tri du jour est déjà fait ;
-  « fait » = suppression validée, ou rien à supprimer, ou aucune photo ce jour-là)
-- Trackpad : balayage horizontal à deux doigts = swipe
-- Tri « fait » pour la journée dès que la première passe est terminée (récapitulatif atteint) ; plus de relance ce jour-là.
-- Bilan par mois (photos supprimées et volume) : bouton « Bilan » dans le récapitulatif.
+- **Supprimer, c'est supprimer vraiment.** La photo part dans « Supprimés récemment » de l'app Photos.
+  Tu as 30 jours pour la récupérer. Avec les photos iCloud, elle disparaît aussi de ton iPhone.
+- Rien n'est supprimé sans ton accord : tu relis ta sélection, tu valides, puis macOS demande confirmation.
+- Le coup de cœur, lui, est enregistré tout de suite dans Photos.
+- L'app n'envoie tes photos nulle part.
+
+## Ce qu'il te faut
+
+- Un Mac avec **macOS 14 ou plus récent** (menu Pomme → « À propos de ce Mac »).
+- Tes photos dans l'app **Photos** du Mac.
+- Une dizaine de minutes, une seule fois.
+
+## Installation
+
+Pas de panique : tu vas copier-coller quelques lignes dans le **Terminal**
+(l'app du Mac où l'on tape des ordres au lieu de cliquer).
+Pour l'ouvrir : `Cmd + Espace`, tape « Terminal », Entrée.
+
+**1. Installe les outils d'Apple** (ce qui sert à fabriquer l'app). Colle la ligne, Entrée, puis « Installer » :
+
+```bash
+xcode-select --install
+```
+
+S'il répond qu'ils sont déjà installés, tant mieux. Sinon, attends la fin avant de continuer.
+
+**2. Télécharge l'app.** Sur la page GitHub : bouton vert **Code** → **Download ZIP**.
+Double-clique le ZIP, renomme le dossier obtenu en `ce-jour-la`, et glisse-le dans ton **dossier personnel**
+(celui qui porte ton prénom). Pas dans Téléchargements ni sur le Bureau.
+
+**3. Fabrique l'app et ouvre-la**, une ligne à la fois :
+
+```bash
+cd ~/ce-jour-la
+```
+
+```bash
+bash build.sh && open "Ce jour-là.app"
+```
+
+macOS demande l'accès à tes photos : accepte.
+Ensuite, clic droit sur l'icône dans le Dock → Options → **Garder dans le Dock**.
+
+## Essayer sans risque
+
+Pour tout tester sans rien modifier dans Photos (quitte d'abord l'app) :
+
+```bash
+cd ~/ce-jour-la && open -n "Ce jour-là.app" --args --simulation
+```
+
+## Comment on s'en sert
+
+| Pour | Trackpad ou souris | Clavier |
+|---|---|---|
+| Garder | glisser à droite | → |
+| Supprimer | glisser à gauche | ← |
+| Coup de cœur (favori dans Photos) | bouton ♥, ou cliquer-glisser vers le haut | ↑ |
+| Revenir en arrière | bouton « Retour » | Z |
+
+- À la fin, un **récapitulatif** : clique une photo pour changer d'avis, puis **Valider la sélection**.
+- Le **bilan** montre un calendrier : plus c'est vert, plus tu as fait de ménage.
+- **Une case rouge** = un jour sauté. Clique dessus pour le rattraper.
+- Le signe **≈** = une autre photo a été prise juste à côté (peut-être un doublon).
+
+## Ouverture automatique (facultatif)
+
+L'app s'ouvre quand tu allumes ta session, et se tait si le tri du jour est fait.
+Son icône affiche la date du jour (le Dock clignote une fois par jour, c'est normal).
+
+```bash
+cd ~/ce-jour-la && bash demarrage.sh on
+```
+
+Pour arrêter : la même ligne avec `off` à la place de `on`. Si tu déplaces le dossier, relance `on`.
+
+## Désinstaller
+
+```bash
+cd ~/ce-jour-la && bash demarrage.sh off
+```
+
+Puis mets le dossier `ce-jour-la` à la corbeille.
+
+## Si ça coince
+
+- **« Accès à Photos refusé »** : Réglages Système → Confidentialité et sécurité → Photos → active « Ce jour-là ».
+- **Erreur à l'étape 3** : l'étape 1 n'est sans doute pas terminée.
+- **Aucune photo** : tu n'en as pas pris ce jour-là les années d'avant. Reviens demain.
