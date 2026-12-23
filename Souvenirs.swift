@@ -1024,8 +1024,6 @@ struct BilanView: View {
         liste
             .padding(24)
             .frame(maxWidth: 760, maxHeight: .infinity)
-            // Le jour le plus récent avec des suppressions est déjà déplié.
-            .onAppear { ouvert = m.jours.filter { $0.value > 0 }.keys.max() }
     }
 
     func jolieDate(_ cle: String) -> String {
@@ -1047,8 +1045,36 @@ struct BilanView: View {
 
     func chiffres(_ cle: String) -> String {
         let supprimees = m.jours[cle] ?? 0
-        guard let vues = m.vuesJour[cle] else { return "\(supprimees) supprimée(s) · \(volume(cle))" }
-        return "\(vues) soumise(s) · \(vues - supprimees) gardée(s) · \(supprimees) supprimée(s) · \(volume(cle))"
+        return "\(supprimees) supprimée(s) · \(volume(cle))"
+    }
+
+    // Soumises / gardées : seulement une fois le jour déplié.
+    func detail(_ cle: String) -> String? {
+        m.vuesJour[cle].map { "\($0) soumise(s) · \($0 - (m.jours[cle] ?? 0)) gardée(s)" }
+    }
+
+    // Les mois du bilan, plus ceux où tout a été gardé (absents du bilan).
+    var mois: [String] {
+        Set(m.bilan.keys).union(m.jours.keys.map { String($0.prefix(7)) }).sorted(by: >)
+    }
+
+    // Total sur 365 jours glissants (l'année civile repartirait de zéro en janvier).
+    var totalAnnee: String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        let debut = f.string(from: Calendar.current.date(byAdding: .day, value: -364, to: Date()) ?? Date())
+        let n = m.jours.filter { $0.key >= debut }.values.reduce(0, +)
+        let o = m.octetsJour.filter { $0.key >= debut }.values.reduce(0, +)
+        return "\(n) supprimée(s) · \(n == 0 ? "0 octet" : taille(o)) sur 365 jours"
+    }
+
+    func enTeteMois(_ cle: String) -> some View {
+        HStack {
+            Text(joli(cle)).font(.title3.bold())
+            Spacer()
+            Text("\(m.bilan[cle]?["n"] ?? 0) supprimée(s) · \((m.bilan[cle]?["n"] ?? 0) == 0 ? "0 octet" : taille(m.bilan[cle]?["o"] ?? 0))")
+                .font(.headline).monospacedDigit()
+        }
+        .padding(.top, 6)
     }
 
     func ligneJour(_ cle: String) -> some View {
@@ -1065,6 +1091,9 @@ struct BilanView: View {
             }
             .buttonStyle(.plain)
             if ouvert == cle {
+                if let detail = detail(cle) {
+                    Text(detail).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
                 let fichiers = Modele.miniaturesDuJour(cle)
                 if !fichiers.isEmpty {
                     GrilleSupprimees(fichiers: fichiers)
@@ -1082,6 +1111,7 @@ struct BilanView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Bilan").font(.title.bold())
+                Text(totalAnnee).font(.title3).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 Button(m.nbASupprimer > 0 ? "Retrier (\(m.nbASupprimer) à supprimer)" : "Retrier") { m.retrier() }
                     .controlSize(.large)
@@ -1097,22 +1127,9 @@ struct BilanView: View {
                     if m.jours.isEmpty {
                         Text("Aucun tri pour l'instant.").foregroundStyle(.secondary)
                     }
-                    ForEach(m.jours.keys.sorted(by: >), id: \.self) { k in ligneJour(k) }
-                    ForEach(m.bilan.keys.sorted(by: >), id: \.self) { k in
-                        HStack {
-                            Text(joli(k))
-                            Spacer()
-                            Text("\(m.bilan[k]?["n"] ?? 0) photo(s) supprimée(s) · \(taille(m.bilan[k]?["o"] ?? 0))")
-                                .monospacedDigit()
-                        }
-                    }
-                    if m.bilan.count > 1 {
-                        HStack {
-                            Text("Total").font(.headline)
-                            Spacer()
-                            Text("\(m.bilan.values.reduce(0) { $0 + ($1["n"] ?? 0) }) photo(s) · \(taille(m.bilan.values.reduce(0) { $0 + ($1["o"] ?? 0) }))")
-                                .font(.headline).monospacedDigit()
-                        }
+                    ForEach(mois, id: \.self) { moisCle in
+                        enTeteMois(moisCle)
+                        ForEach(m.jours.keys.filter { $0.hasPrefix(moisCle) }.sorted(by: >), id: \.self) { k in ligneJour(k) }
                     }
                 }
             }
