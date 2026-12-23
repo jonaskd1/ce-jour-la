@@ -45,6 +45,10 @@ final class Modele: ObservableObject {
 
     var mois: Int
     var jour: Int
+    /// Jour en cours de tri (AAAA-MM-JJ) : aujourd'hui, ou un jour manqué qu'on rattrape.
+    @Published var cleTri = Modele.cleDuJour
+    var rattrapage: Bool { cleTri != Self.cleDuJour }
+    private var premierChargement = true
 
     init() {
         let cal = Calendar.current
@@ -170,20 +174,21 @@ final class Modele: ObservableObject {
     var dejaFait: Bool { UserDefaults.standard.string(forKey: "dernierTri") == Self.cleDuJour }
     func marquerFait() {
         guard !simulation else { return }
-        UserDefaults.standard.set(Self.cleDuJour, forKey: "dernierTri")
+        // Rattraper un jour passé ne dit pas que celui d'aujourd'hui est fait.
+        if !rattrapage { UserDefaults.standard.set(cleTri, forKey: "dernierTri") }
         // Soumises = celles à l'écran + celles déjà supprimées plus tôt dans la journée.
-        let vues = souvenirs.count + (jours[Self.cleDuJour] ?? 0)
-        vuesJour[Self.cleDuJour] = max(vuesJour[Self.cleDuJour] ?? 0, vues)
+        let vues = souvenirs.count + (jours[cleTri] ?? 0)
+        vuesJour[cleTri] = max(vuesJour[cleTri] ?? 0, vues)
         UserDefaults.standard.set(vuesJour, forKey: "vuesJour")
         ajouterAuJour(0)
     }
 
     // Historique par jour de tri (calendrier) : absent = pas de tri, 0 = trié sans rien supprimer.
     func ajouterAuJour(_ photos: Int, octets: Int = 0) {
-        jours[Self.cleDuJour, default: 0] += photos
+        jours[cleTri, default: 0] += photos
         UserDefaults.standard.set(jours, forKey: "jours")
         if octets > 0 {
-            octetsJour[Self.cleDuJour, default: 0] += octets
+            octetsJour[cleTri, default: 0] += octets
             UserDefaults.standard.set(octetsJour, forKey: "octetsJour")
         }
     }
@@ -217,7 +222,7 @@ final class Modele: ObservableObject {
 
     func chercher(retri: Bool = false) {
         let cal = Calendar.current
-        let annee = cal.component(.year, from: Date())
+        let annee = Int(cleTri.prefix(4)) ?? cal.component(.year, from: Date())
         var trouves: [Souvenir] = []
         for y in stride(from: annee - 1, through: 1995, by: -1) {
             var c = DateComponents()
@@ -245,13 +250,16 @@ final class Modele: ObservableObject {
             exit(0)
         }
         relireMarques()
+        let aLaConnexion = premierChargement && args.contains("--connexion")
+        premierChargement = false
         if trouves.isEmpty {
             index = 0
-            message = dejaFait ? "Plus aucune photo à retrier aujourd'hui." : "Aucune photo prise un \(jour)/\(mois) les années précédentes."
+            message = retri ? "Plus aucune photo à retrier pour le \(libelleJour)."
+                            : "Aucune photo prise un \(libelleJour) les années précédentes."
             marquerFait()
-            if args.contains("--connexion") { exit(0) }
+            if aLaConnexion { exit(0) }
             phase = .bilan
-        } else if retri || (dejaFait && !args.contains("--date")) {
+        } else if retri || (dejaFait && !rattrapage && !args.contains("--date")) {
             index = souvenirs.count
             phase = retri ? .recap : .bilan
         } else {
@@ -300,9 +308,9 @@ final class Modele: ObservableObject {
     }
 
     // Écrit les miniatures sur disque : un sous-dossier par mois de SUPPRESSION.
-    static func sauverMiniatures(_ lot: [(Date, Bool, Data)]) {
+    static func sauverMiniatures(_ lot: [(Date, Bool, Data)], cle: String) {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let dossier = dossierSupprimees.appendingPathComponent(String(cleDuJour.prefix(7)), isDirectory: true)
+        let dossier = dossierSupprimees.appendingPathComponent(String(cle.prefix(7)), isDirectory: true)
         try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
         for (i, (date, video, data)) in lot.enumerated() {
             let nom = "\(f.string(from: date))_\(i)\(video ? "_v" : "").jpg"
@@ -326,7 +334,7 @@ final class Modele: ObservableObject {
     func enregistrerBilan(photos: Int, octets: Int) {
         guard !simulation else { return }
         ajouterAuJour(photos, octets: octets)
-        let cle = String(Self.cleDuJour.prefix(7))   // AAAA-MM
+        let cle = String(cleTri.prefix(7))   // AAAA-MM
         var e = bilan[cle] ?? ["n": 0, "o": 0]
         e["n", default: 0] += photos
         e["o", default: 0] += octets
@@ -350,19 +358,46 @@ final class Modele: ObservableObject {
     // Photos cochées « à supprimer » aujourd'hui, pour les retrouver au lancement suivant.
     func sauverMarques() {
         guard !simulation else { return }
+        var marques = (UserDefaults.standard.dictionary(forKey: "aSupprimer") as? [String: [String]]) ?? [:]
         let ids = choix.filter { $0.value == .supprimer }.map { $0.key }
-        UserDefaults.standard.set([Self.cleDuJour: ids], forKey: "aSupprimer")
+        marques = marques.filter { $0.key >= String(Self.cleDuJour.prefix(4)) }   // ménage
+        marques[cleTri] = ids.isEmpty ? nil : ids
+        UserDefaults.standard.set(marques, forKey: "aSupprimer")
     }
 
     func relireMarques() {
         let marques = UserDefaults.standard.dictionary(forKey: "aSupprimer") as? [String: [String]]
-        for id in marques?[Self.cleDuJour] ?? [] { choix[id] = .supprimer }
+        for id in marques?[cleTri] ?? [] { choix[id] = .supprimer }
+    }
+
+    // Change le jour trié (rattrapage, ou retour à aujourd'hui) et repart à zéro.
+    func choisirJour(_ cle: String) {
+        let p = cle.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3 else { return }
+        cleTri = cle; mois = p[1]; jour = p[2]
+        souvenirs = []; choix = [:]; index = 0; message = ""
+    }
+
+    func rattraper(_ cle: String) {
+        choisirJour(cle)
+        chercher()
+    }
+
+    /// Jours sautés depuis la première utilisation (ils sont rouges dans le calendrier).
+    func manque(_ cle: String) -> Bool {
+        guard let premier = jours.keys.min() else { return false }
+        return cle > premier && cle < Self.cleDuJour && jours[cle] == nil
     }
 
     // Depuis le bilan : repart de la sélection du jour. La liste est relue dans Photos,
     // pour ne jamais représenter (ni recompter) des photos déjà supprimées.
     func retrier() {
         message = ""
+        if rattrapage {   // « Retrier » parle toujours d'aujourd'hui
+            choisirJour(Self.cleDuJour)
+            chercher(retri: dejaFait)
+            return
+        }
         if index < souvenirs.count { phase = .tri; return }   // tri pas fini : on continue
         chercher(retri: true)
     }
@@ -371,7 +406,7 @@ final class Modele: ObservableObject {
         let cibles = souvenirs.filter { etat($0) == .supprimer }.map { $0.asset }
         if cibles.isEmpty {
             marquerFait()
-            message = "Rien à supprimer. Le tri d'aujourd'hui est terminé."
+            message = "Rien à supprimer. Le tri du \(libelleJour) est terminé."
             phase = .bilan
             return
         }
@@ -380,6 +415,7 @@ final class Modele: ObservableObject {
             phase = .bilan
             return
         }
+        let cle = cleTri
         let poids = cibles.reduce(0) { $0 + Self.octets($1) }
         let lot: [(Date, Bool, Data)] = cibles.compactMap { a in
             guard let d = Self.miniature(a) else { return nil }
@@ -392,7 +428,7 @@ final class Modele: ObservableObject {
                 if ok {
                     self.marquerFait()
                     self.enregistrerBilan(photos: cibles.count, octets: poids)
-                    Self.sauverMiniatures(lot)
+                    Self.sauverMiniatures(lot, cle: cle)
                     self.index = self.souvenirs.count
                     self.choix = [:]
                     self.sauverMarques()
@@ -699,6 +735,7 @@ struct TriView: View {
                     .font(.headline).monospacedDigit()
                 Spacer()
                 Text(m.libelleJour).font(.system(size: 30, weight: .heavy))
+                if m.rattrapage { Text("rattrapage").font(.headline).foregroundStyle(.red) }
                 Spacer()
                 Button("Récapitulatif") { m.versRecap() }
             }
@@ -875,6 +912,8 @@ struct CalendrierView: View {
     let jours: [String: Int]
     /// Texte de la pop : date, photos triées et supprimées, volume.
     let resume: (String) -> [String]
+    let manque: (String) -> Bool
+    let rattraper: (String) -> Void
     @State private var survol: (cle: String, col: Int, ligne: Int)?
     private let cote: CGFloat = 11
 
@@ -891,12 +930,13 @@ struct CalendrierView: View {
 
     func caseJour(_ cle: String, col: Int, ligne: Int) -> some View {
         RoundedRectangle(cornerRadius: 2)
-            .fill(Self.couleur(jours[cle]))
+            .fill(manque(cle) ? Color.red.opacity(0.75) : Self.couleur(jours[cle]))
             .frame(width: cote, height: cote)
             .onHover { dessus in
-                if dessus && jours[cle] != nil { survol = (cle, col, ligne) }
+                if dessus && (jours[cle] != nil || manque(cle)) { survol = (cle, col, ligne) }
                 else if survol?.cle == cle { survol = nil }
             }
+            .onTapGesture { if manque(cle) { rattraper(cle) } }
     }
 
     @ViewBuilder var pop: some View {
@@ -955,6 +995,9 @@ struct CalendrierView: View {
             HStack(spacing: 4) {
                 carre(nil); Text("pas de tri")
                 carre(0).padding(.leading, 8); Text("trié, rien supprimé")
+                RoundedRectangle(cornerRadius: 2).fill(Color.red.opacity(0.75)).frame(width: cote, height: cote)
+                    .padding(.leading, 8)
+                Text("manqué : clique pour trier")
                 Spacer()
                 Text("moins")
                 carre(1); carre(5); carre(15); carre(30)
@@ -1038,6 +1081,7 @@ struct BilanView: View {
     }
 
     func resume(_ cle: String) -> [String] {
+        if m.manque(cle) { return [jolieDate(cle), "Jour manqué", "Clique pour le trier"] }
         let supprimees = m.jours[cle] ?? 0
         let triees = m.vuesJour[cle].map { "\($0) triée(s)" } ?? "triées : non enregistré"
         return [jolieDate(cle), "\(triees) · \(supprimees) supprimée(s)", volume(cle)]
@@ -1113,13 +1157,13 @@ struct BilanView: View {
                 Text("Bilan").font(.title.bold())
                 Text(totalAnnee).font(.title3).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
-                Button(m.nbASupprimer > 0 ? "Retrier (\(m.nbASupprimer) à supprimer)" : "Retrier") { m.retrier() }
+                Button(!m.rattrapage && m.nbASupprimer > 0 ? "Retrier (\(m.nbASupprimer) à supprimer)" : "Retrier") { m.retrier() }
                     .controlSize(.large)
             }
             if !m.message.isEmpty {
                 Text(m.message).foregroundStyle(.secondary)
             }
-            CalendrierView(jours: m.jours, resume: resume)
+            CalendrierView(jours: m.jours, resume: resume, manque: m.manque, rattraper: m.rattraper)
                 .zIndex(1)
             Divider()
             ScrollView {
